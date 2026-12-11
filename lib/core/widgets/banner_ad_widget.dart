@@ -115,11 +115,16 @@ class _BannerAdWidgetState extends State<BannerAdWidget> {
   Widget build(BuildContext context) {
     if (_screenshotMode) return const SizedBox.shrink();
     if (kIsWeb || !_isLoaded || _bannerAd == null) return const SizedBox.shrink();
-    return Container(
-      width: _bannerAd!.size.width.toDouble(),
-      height: _bannerAd!.size.height.toDouble(),
-      alignment: Alignment.center,
-      child: AdWidget(ad: _bannerAd!),
+    // SafeArea: in fondo allo schermo il banner non deve finire sotto i tasti
+    // di sistema.
+    return SafeArea(
+      top: false,
+      child: Container(
+        width: _bannerAd!.size.width.toDouble(),
+        height: _bannerAd!.size.height.toDouble(),
+        alignment: Alignment.center,
+        child: AdWidget(ad: _bannerAd!),
+      ),
     );
   }
 }

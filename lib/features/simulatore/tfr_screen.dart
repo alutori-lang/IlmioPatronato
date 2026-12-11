@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'calcoli_2026.dart';
 import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:pdf/pdf.dart';
@@ -55,11 +56,7 @@ class _TfrScreenState extends State<TfrScreen>
     super.dispose();
   }
 
-  double _pAi(dynamic v) {
-    if (v == null) return 0;
-    final s = v.toString().replaceAll('€', '').replaceAll(' ', '').replaceAll('.', '').replaceAll(',', '.');
-    return double.tryParse(s) ?? 0;
-  }
+  double _pAi(dynamic v) => importoDaAi(v);
 
   Future<void> _pickPdf() async {
     final file = await pickPdfFile();
@@ -90,7 +87,7 @@ RAL ANNUA:
 - Se NON trovi la RAL, metti 0 e compila retribuzione_mensile (la calcolo io: mensile × 13)
 
 ANNI LAVORO:
-- Calcola dalla data di assunzione ad oggi (aprile 2026)
+- Calcola dalla data di assunzione ad oggi (${DateTime.now().month}/${DateTime.now().year})
 - Se assunto da pochi mesi, metti 1
 
 FORMATO NUMERI (IMPORTANTISSIMO):
@@ -192,7 +189,7 @@ RAL ANNUA:
 - Se NON trovi la RAL, metti 0 e compila retribuzione_mensile (la calcolo io: mensile × 13)
 
 ANNI LAVORO:
-- Calcola dalla data di assunzione ad oggi (aprile 2026)
+- Calcola dalla data di assunzione ad oggi (${DateTime.now().month}/${DateTime.now().year})
 - Se assunto da pochi mesi, metti 1
 
 FORMATO NUMERI (IMPORTANTISSIMO):
@@ -266,53 +263,20 @@ FORMATO NUMERI (IMPORTANTISSIMO):
   }
 
   void _calcola() {
-    _tfrAnnuoLordo = _ral / 13.5;
-    _contributoInps = _ral * 0.005;
-    _tfrAnnuoNetto = _tfrAnnuoLordo - _contributoInps;
-
-    _dettaglioAnnuale = [];
-    double tfrAccumulato = 0;
-    const rivalutazioneAnnua = 0.03; // 3% media
-
-    for (int anno = 1; anno <= _anniLavoro; anno++) {
-      double rivalutazione = 0;
-      if (anno > 1 && tfrAccumulato > 0) {
-        rivalutazione = tfrAccumulato * rivalutazioneAnnua;
-      }
-      tfrAccumulato += _tfrAnnuoNetto + rivalutazione;
-      _dettaglioAnnuale.add(_TfrAnnuale(anno: anno, tfrAnnuo: _tfrAnnuoNetto, rivalutazione: rivalutazione, tfrCumulato: tfrAccumulato));
-    }
-
-    _tfrLordo = tfrAccumulato;
-
-    // Tassazione separata
-    final redditoRiferimento = (_tfrLordo / _anniLavoro.toDouble()) * 12.0;
-    _aliquotaMedia = _calcolaAliquotaMediaIrpef(redditoRiferimento);
-    _tassazioneSeparata = _tfrLordo * _aliquotaMedia;
-    _tfrNetto = _tfrLordo - _tassazioneSeparata;
+    final r = calcolaTfr(_ral, _anniLavoro);
+    _tfrAnnuoLordo = r.quotaLorda;
+    _contributoInps = r.contributo;
+    _tfrAnnuoNetto = r.quotaAnnua;
+    _dettaglioAnnuale = r.anni
+        .map((a) => _TfrAnnuale(anno: a.anno, tfrAnnuo: a.quota, rivalutazione: a.rivalutazione, tfrCumulato: a.fondo))
+        .toList();
+    _tfrLordo = r.lordo;
+    _aliquotaMedia = r.aliquotaMedia;
+    _tassazioneSeparata = r.tasse;
+    _tfrNetto = r.netto;
 
     setState(() => _showResult = true);
     _animController.forward(from: 0);
-  }
-
-  double _calcolaAliquotaMediaIrpef(double reddito) {
-    if (reddito <= 0) return 0;
-    double imposta = 0;
-    double residuo = reddito;
-    if (residuo > 0) {
-      final base1 = residuo.clamp(0.0, 28000.0);
-      imposta += base1 * 0.23;
-      residuo -= base1;
-    }
-    if (residuo > 0) {
-      final base2 = residuo.clamp(0.0, 22000.0);
-      imposta += base2 * 0.35;
-      residuo -= base2;
-    }
-    if (residuo > 0) {
-      imposta += residuo * 0.43;
-    }
-    return imposta / reddito;
   }
 
   Future<void> _generaPdf() async {

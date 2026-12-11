@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'calcoli_2026.dart';
 import 'package:flutter/services.dart';
 import '../../config/constants.dart';
 import '../../core/widgets/disclaimer_widget.dart';
@@ -40,27 +41,9 @@ class _AssegnoUnicoScreenState extends State<AssegnoUnicoScreen>
   // ────────────────────────────────────────────────
   // IMPORTI REALI ASSEGNO UNICO 2025
   // ────────────────────────────────────────────────
-  static const double _iseeMinSoglia = 17090.61;
-  static const double _iseeMaxSoglia = 45574.96;
-
-  // 0-17 anni
-  static const double _importoMax017 = 199.40;
-  static const double _importoMin017 = 57.00;
-
-  // 18-21 anni
-  static const double _importoMax1821 = 96.90;
-  static const double _importoMin1821 = 28.50;
-
-  // Maggiorazioni
-  static const double _maggiorazioneSotto1 = 114.40;
-  static const double _maggiorazione1_3con3figli = 99.80;
-  static const double _maggiorazioneDisabileNonAuto = 119.60;
-  static const double _maggiorazioneDisabileGrave = 108.50;
-  static const double _maggiorazioneDisabileMedio = 97.50;
-  static const double _maggiorazioneLavoroMax = 37.40;
-  static const double _maggiorazioneLavoroMin = 0.0;
-  static const double _maggiorazione3FigliMax = 97.40;
-  static const double _maggiorazione3FigliMin = 0.0;
+  static const double _maggiorazioneDisabileNonAuto = auDisabileNonAuto;
+  static const double _maggiorazioneDisabileGrave = auDisabileGrave;
+  static const double _maggiorazioneDisabileMedio = auDisabileMedia;
 
   static const List<String> _etaLabels = [
     '0-1 anno',
@@ -120,14 +103,6 @@ class _AssegnoUnicoScreenState extends State<AssegnoUnicoScreen>
     return double.tryParse(s.replaceAll('.', '').replaceAll(',', '.')) ?? 0;
   }
 
-  /// Linear interpolation between max and min based on ISEE
-  double _interpolaImporto(double maxVal, double minVal, double isee) {
-    if (isee <= _iseeMinSoglia) return maxVal;
-    if (isee >= _iseeMaxSoglia) return minVal;
-    final rapporto = (isee - _iseeMinSoglia) / (_iseeMaxSoglia - _iseeMinSoglia);
-    return maxVal - (maxVal - minVal) * rapporto;
-  }
-
   void _calcola() {
     final isee = _parseNum(_iseeController.text);
 
@@ -141,11 +116,11 @@ class _AssegnoUnicoScreenState extends State<AssegnoUnicoScreen>
 
       if (cat == 3) {
         // 18-21 anni
-        importoBase = _interpolaImporto(_importoMax1821, _importoMin1821, isee);
+        importoBase = auInterpola(auMaggiorenneMax, auMaggiorenneMin, isee);
         fascia = '18-21 anni';
       } else {
         // 0-17 anni
-        importoBase = _interpolaImporto(_importoMax017, _importoMin017, isee);
+        importoBase = auInterpola(auMinoreMax, auMinoreMin, isee);
         fascia = _etaLabels[cat];
       }
 
@@ -154,13 +129,13 @@ class _AssegnoUnicoScreenState extends State<AssegnoUnicoScreen>
 
       // Maggiorazione figlio < 1 anno
       if (cat == 0) {
-        maggiorazioneEta = _maggiorazioneSotto1;
+        maggiorazioneEta = importoBase * 0.5;
         notaMaggiorazione = 'Maggiorazione < 1 anno';
       }
 
       // Maggiorazione 1-3 anni con 3+ figli
-      if (cat == 1 && _numFigli >= 3) {
-        maggiorazioneEta = _maggiorazione1_3con3figli;
+      if (cat == 1 && _numFigli >= 3 && isee > 0 && isee <= auIseeMax) {
+        maggiorazioneEta = importoBase * 0.5;
         notaMaggiorazione = 'Maggiorazione 1-3 anni (3+ figli)';
       }
 
@@ -196,25 +171,21 @@ class _AssegnoUnicoScreenState extends State<AssegnoUnicoScreen>
       somma += totDisabilita;
     }
 
-    // Maggiorazione entrambi genitori lavorano
+    // Maggiorazione entrambi genitori lavorano: per ogni figlio minorenne
     double maggiorazioneLavoro = 0;
     if (_entrambiLavorano) {
-      maggiorazioneLavoro =
-          _interpolaImporto(_maggiorazioneLavoroMax, _maggiorazioneLavoroMin, isee);
+      final minorenni = _etaCategorie.take(_numFigli).where((c) => c != 3).length;
+      maggiorazioneLavoro = auInterpola(auLavoroMax, auLavoroMin, isee) * minorenni;
       somma += maggiorazioneLavoro;
     }
 
-    // Maggiorazione 3+ figli
+    // Dal terzo figlio in poi, piu' 150 euro con 4 o piu' figli
     double maggiorazione3figli = 0;
     if (_numFigli >= 3) {
       maggiorazione3figli =
-          _interpolaImporto(_maggiorazione3FigliMax, _maggiorazione3FigliMin, isee);
+          auInterpola(auTerzoFiglioMax, auTerzoFiglioMin, isee) * (_numFigli - 2);
+      if (_numFigli >= 4) maggiorazione3figli += auQuattroFigli;
       somma += maggiorazione3figli;
-    }
-
-    // Genitore solo: importo raddoppiato (si aggiunge la stessa somma come quota altro genitore)
-    if (_genitoreSolo) {
-      somma *= 2;
     }
 
     setState(() {
@@ -301,7 +272,7 @@ class _AssegnoUnicoScreenState extends State<AssegnoUnicoScreen>
                 ),
                 SizedBox(height: 1),
                 Text(
-                  'Importi aggiornati 2025',
+                  'Importi aggiornati 2026',
                   style: TextStyle(
                     color: AppColors.textSubtitle,
                     fontSize: 11,
@@ -333,7 +304,7 @@ class _AssegnoUnicoScreenState extends State<AssegnoUnicoScreen>
           SizedBox(width: 10),
           Expanded(
             child: Text(
-              'Calcolo indicativo basato sugli importi INPS 2025. '
+              'Calcolo indicativo basato sugli importi INPS 2026. '
               'L\'importo effettivo viene determinato dall\'INPS in base '
               'alla DSU/ISEE presentata.',
               style: TextStyle(
@@ -370,7 +341,7 @@ class _AssegnoUnicoScreenState extends State<AssegnoUnicoScreen>
         children: [
           const Text(
             'Inserisci il valore ISEE del tuo nucleo familiare. '
-            'Senza ISEE o con ISEE > \u20AC45.574,96 si applica l\'importo minimo.',
+            'Senza ISEE o con ISEE > \u20AC46.582,71 si applica l\'importo minimo.',
             style: TextStyle(
                 fontSize: 12, color: AppColors.textMedium, height: 1.3),
           ),
@@ -680,33 +651,6 @@ class _AssegnoUnicoScreenState extends State<AssegnoUnicoScreen>
                     },
                   ),
                 ),
-                if (_genitoreSolo) ...[
-                  const SizedBox(height: 10),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.info_outline,
-                            color: Colors.white, size: 14),
-                        SizedBox(width: 6),
-                        Text(
-                          'Importo raddoppiato (genitore solo)',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
               ],
             ),
           ),
@@ -848,8 +792,7 @@ class _AssegnoUnicoScreenState extends State<AssegnoUnicoScreen>
   Widget _buildMaggiorazioniCard() {
     final hasAnyMaggiorazione = _figliDisabili > 0 ||
         _entrambiLavorano ||
-        _numFigli >= 3 ||
-        _genitoreSolo;
+        _numFigli >= 3;
 
     if (!hasAnyMaggiorazione) return const SizedBox.shrink();
 
@@ -918,12 +861,6 @@ class _AssegnoUnicoScreenState extends State<AssegnoUnicoScreen>
                   Icons.family_restroom,
                   'Nucleo con 3+ figli',
                   _maggiorazione3Figli,
-                ),
-              if (_genitoreSolo)
-                _buildMaggiorazioneRow(
-                  Icons.person,
-                  'Genitore solo (importo raddoppiato)',
-                  _totaleMensile / 2,
                 ),
             ],
           ),

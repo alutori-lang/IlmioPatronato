@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'calcoli_2026.dart';
 import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../config/constants.dart';
@@ -47,6 +48,7 @@ class _Irpef730ScreenState extends State<Irpef730Screen>
   double _redditoImponibile = 0;
   double _irpefLorda = 0;
   double _detrazioniTotali = 0;
+  double _bonusBusta = 0;
   double _irpefNetta = 0;
   double _addizionaleRegionale = 0;
   double _addizionaleComunale = 0;
@@ -94,11 +96,7 @@ class _Irpef730ScreenState extends State<Irpef730Screen>
     return double.tryParse(s.replaceAll('.', '').replaceAll(',', '.')) ?? 0;
   }
 
-  double _pAi(dynamic v) {
-    if (v == null) return 0;
-    final s = v.toString().replaceAll('€', '').replaceAll(' ', '').replaceAll('.', '').replaceAll(',', '.');
-    return double.tryParse(s) ?? 0;
-  }
+  double _pAi(dynamic v) => importoDaAi(v);
 
   Future<void> _pickAndAnalyze730(ImageSource source) async {
     final file = await pickImage(source);
@@ -182,9 +180,9 @@ Importi come numeri senza simbolo €. Se un campo non è leggibile, metti null.
     // ── Reddito imponibile (deduzioni) ──
     _redditoImponibile = (_redditoComplessivo - contributi).clamp(0, double.infinity);
 
-    // ── IRPEF LORDA (scaglioni 2025) ──
+    // ── IRPEF LORDA (scaglioni 2026) ──
     // Scaglione 1: fino a €28,000 → 23%
-    // Scaglione 2: €28,001 - €50,000 → 35%
+    // Scaglione 2: €28,001 - €50,000 → 33%
     // Scaglione 3: oltre €50,000 → 43%
     _scaglioni = [];
     double imposta = 0;
@@ -199,10 +197,10 @@ Importi come numeri senza simbolo €. Se un campo non è leggibile, metti null.
     }
     if (residuo > 0) {
       final double base2 = residuo.clamp(0.0, 22000.0).toDouble();
-      final tax2 = base2 * 0.35;
+      final tax2 = base2 * 0.33;
       imposta += tax2;
       residuo -= base2;
-      _scaglioni.add(_ScaglioneDetail('€28.001 - €50.000', '35%', base2, tax2));
+      _scaglioni.add(_ScaglioneDetail('€28.001 - €50.000', '33%', base2, tax2));
     }
     if (residuo > 0) {
       final tax3 = residuo * 0.43;
@@ -217,9 +215,9 @@ Importi come numeri senza simbolo €. Se un campo non è leggibile, metti null.
 
     // 1. Detrazione lavoro dipendente / pensione
     if (_tipoReddito == 'dipendente') {
-      detrazioni += _detrazioneLavoroDipendente(_redditoComplessivo);
+      detrazioni += detrazioneLavoro(_redditoComplessivo) + ulterioreDetrazioneCuneo(_redditoComplessivo);
     } else if (_tipoReddito == 'pensionato') {
-      detrazioni += _detrazionePensione(_redditoComplessivo);
+      detrazioni += detrazionePensione(_redditoComplessivo);
     }
 
     // 2. Detrazione coniuge a carico
@@ -271,7 +269,10 @@ Importi come numeri senza simbolo €. Se un campo non è leggibile, metti null.
     _totaleTasse = _irpefNetta + _addizionaleRegionale + _addizionaleComunale;
 
     // ── Reddito netto ──
-    _redditoNetto = _redditoComplessivo - _totaleTasse - contributi;
+    _bonusBusta = _tipoReddito == 'dipendente'
+        ? sommaEsenteCuneo(_redditoComplessivo) + trattamentoIntegrativo(_redditoComplessivo)
+        : 0;
+    _redditoNetto = _redditoComplessivo - _totaleTasse - contributi + _bonusBusta;
 
     // ── Aliquota effettiva ──
     _aliquotaEffettiva = _redditoComplessivo > 0
@@ -280,30 +281,6 @@ Importi come numeri senza simbolo €. Se un campo non è leggibile, metti null.
 
     setState(() => _showResult = true);
     _animController.forward(from: 0);
-  }
-
-  // ── Detrazione lavoro dipendente (2025) ──
-  double _detrazioneLavoroDipendente(double reddito) {
-    if (reddito <= 15000) {
-      return 1955.0;
-    } else if (reddito <= 28000) {
-      return 1910.0 + 1190.0 * ((28000 - reddito) / 13000);
-    } else if (reddito <= 50000) {
-      return 1910.0 * ((50000 - reddito) / 22000);
-    }
-    return 0;
-  }
-
-  // ── Detrazione pensione ──
-  double _detrazionePensione(double reddito) {
-    if (reddito <= 8500) {
-      return 1955.0;
-    } else if (reddito <= 28000) {
-      return 700.0 + 1255.0 * ((28000 - reddito) / 19500);
-    } else if (reddito <= 50000) {
-      return 700.0 * ((50000 - reddito) / 22000);
-    }
-    return 0;
   }
 
   // ── Detrazione coniuge a carico ──
@@ -429,7 +406,7 @@ Importi come numeri senza simbolo €. Se un campo non è leggibile, metti null.
               children: [
                 Text('SIMULATORE 730', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: 0.5)),
                 SizedBox(height: 1),
-                Text('IRPEF + Addizionali 2025/2026', style: TextStyle(color: AppColors.textSubtitle, fontSize: 11)),
+                Text('IRPEF + Addizionali 2026', style: TextStyle(color: AppColors.textSubtitle, fontSize: 11)),
               ],
             ),
           ),
@@ -520,7 +497,7 @@ Importi come numeri senza simbolo €. Se un campo non è leggibile, metti null.
                 style: TextStyle(fontSize: 12, color: Color(0xFF5D4037), height: 1.4),
                 children: [
                   TextSpan(text: 'Calcolo indicativo IRPEF. ', style: TextStyle(fontWeight: FontWeight.w700)),
-                  TextSpan(text: 'Gli scaglioni e le detrazioni sono aggiornati al 2025. Per il 730 ufficiale rivolgiti al CAF.'),
+                  TextSpan(text: 'Gli scaglioni e le detrazioni sono aggiornati al 2026. Per il 730 ufficiale rivolgiti al CAF.'),
                 ],
               ),
             ),
@@ -610,7 +587,7 @@ Importi come numeri senza simbolo €. Se un campo non è leggibile, metti null.
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Contributi previdenziali (INPS) versati nel 2025', style: TextStyle(fontSize: 12, color: AppColors.textMedium)),
+          const Text('Contributi previdenziali (INPS) versati nell\'anno', style: TextStyle(fontSize: 12, color: AppColors.textMedium)),
           const SizedBox(height: 10),
           _moneyField(_contributiCtrl, 'Contributi previdenziali'),
         ],
@@ -749,7 +726,7 @@ Importi come numeri senza simbolo €. Se un campo non è leggibile, metti null.
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Scaglioni IRPEF 2025', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textDark)),
+            const Text('Scaglioni IRPEF 2026', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textDark)),
             const SizedBox(height: 14),
             ..._scaglioni.map((s) => Padding(
               padding: const EdgeInsets.only(bottom: 10),
@@ -809,6 +786,7 @@ Importi come numeri senza simbolo €. Se un campo non è leggibile, metti null.
             const Divider(height: 16),
             _row('IRPEF lorda', '€ ${_fmt.format(_irpefLorda)}'),
             _row('Detrazioni totali', '- € ${_fmt.format(_detrazioniTotali)}', color: const Color(0xFF4CAF50)),
+            if (_bonusBusta > 0) _row('Bonus in busta paga', '+ € ${_fmt.format(_bonusBusta)}', color: const Color(0xFF4CAF50)),
             _row('IRPEF netta', '€ ${_fmt.format(_irpefNetta)}', bold: true),
             const Divider(height: 16),
             _row('Addizionale regionale ($_regione)', '€ ${_fmt.format(_addizionaleRegionale)}'),

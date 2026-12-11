@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'calcoli_2026.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -36,11 +37,10 @@ class _NaspiScreenState extends State<NaspiScreen>
   late AnimationController _animController;
   late Animation<double> _fadeAnim;
 
-  static const double _sogliaRetribuzione = 1425.21;
-  static const double _importoMassimo = 1550.42;
+  static const double _sogliaRetribuzione = naspiSoglia;
+  static const double _importoMassimo = naspiMassimale;
   static const double _percentualeSotto = 0.75;
   static const double _percentualeSopra = 0.25;
-  static const double _percentualeDecalage = 0.03;
 
   @override
   void initState() {
@@ -55,11 +55,7 @@ class _NaspiScreenState extends State<NaspiScreen>
     super.dispose();
   }
 
-  double _pAi(dynamic v) {
-    if (v == null) return 0;
-    final s = v.toString().replaceAll('€', '').replaceAll(' ', '').replaceAll('.', '').replaceAll(',', '.');
-    return double.tryParse(s) ?? 0;
-  }
+  double _pAi(dynamic v) => importoDaAi(v);
 
   Future<void> _pickPdf() async {
     final file = await pickPdfFile();
@@ -92,7 +88,7 @@ RETRIBUZIONE MEDIA MENSILE LORDA:
 - La retribuzione media è lo stipendio PIENO mensile come da contratto
 
 SETTIMANE CONTRIBUTI:
-- Cerca la data di assunzione e calcola le settimane fino ad oggi (aprile 2026)
+- Cerca la data di assunzione e calcola le settimane fino ad oggi (${DateTime.now().month}/${DateTime.now().year})
 - Se ci sono contributi precedenti da altri lavori, sommali
 - Se non trovi info, metti null
 
@@ -189,7 +185,7 @@ RETRIBUZIONE MEDIA MENSILE LORDA:
 - La retribuzione media è lo stipendio PIENO mensile come da contratto
 
 SETTIMANE CONTRIBUTI:
-- Cerca la data di assunzione e calcola le settimane fino ad oggi (aprile 2026)
+- Cerca la data di assunzione e calcola le settimane fino ad oggi (${DateTime.now().month}/${DateTime.now().year})
 - Se ci sono contributi precedenti da altri lavori, sommali
 - Se non trovi info, metti null
 
@@ -256,35 +252,12 @@ FORMATO NUMERI (IMPORTANTISSIMO):
   }
 
   void _calcola() {
-    double importo;
-    if (_retribuzioneLorda <= _sogliaRetribuzione) {
-      importo = _retribuzioneLorda * _percentualeSotto;
-    } else {
-      importo = _sogliaRetribuzione * _percentualeSotto +
-          (_retribuzioneLorda - _sogliaRetribuzione) * _percentualeSopra;
-    }
-    if (importo > _importoMassimo) importo = _importoMassimo;
-
-    final durataMesi = (_settimaneContributi / 2).floor().clamp(1, 24);
-
-    final tabella = <_MeseNaspi>[];
-    double totale = 0;
-
-    for (int mese = 1; mese <= durataMesi; mese++) {
-      double importoCorrente;
-      if (mese >= 6) {
-        final riduzione = 1.0 - (_percentualeDecalage * (mese - 5).toDouble());
-        importoCorrente = importo * (riduzione > 0 ? riduzione : 0);
-      } else {
-        importoCorrente = importo;
-      }
-      tabella.add(_MeseNaspi(
-        mese: mese,
-        importo: importoCorrente,
-        riduzione: mese >= 6 ? _percentualeDecalage * (mese - 5).toDouble() * 100 : 0,
-      ));
-      totale += importoCorrente;
-    }
+    final importo = naspiImporto(_retribuzioneLorda);
+    final tabella = naspiPiano(_retribuzioneLorda, _settimaneContributi)
+        .map((m) => _MeseNaspi(mese: m.mese, importo: m.importo, riduzione: m.riduzione))
+        .toList();
+    final durataMesi = tabella.length;
+    final totale = tabella.fold<double>(0, (s, m) => s + m.importo);
 
     setState(() {
       _showResult = true;
@@ -496,7 +469,7 @@ FORMATO NUMERI (IMPORTANTISSIMO):
             if (_tipoContratto.isNotEmpty) _detailRow('Contratto', _tipoContratto),
             _detailRow('Retribuzione lorda', '\u20AC${_retribuzioneLorda.toStringAsFixed(2)}'),
             _detailRow('Settimane contributi', '$_settimaneContributi'),
-            _detailRow('Soglia 2025', '\u20AC${_sogliaRetribuzione.toStringAsFixed(2)}'),
+            _detailRow('Soglia 2026', '\u20AC${_sogliaRetribuzione.toStringAsFixed(2)}'),
             if (sottoSoglia)
               _detailRow('Calcolo', '75% di \u20AC${_retribuzioneLorda.toStringAsFixed(2)}')
             else ...[
