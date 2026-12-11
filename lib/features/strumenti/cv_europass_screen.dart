@@ -14,6 +14,7 @@ import '../../config/constants.dart';
 import '../../core/services/gemini_service.dart';
 import '../../core/widgets/document_upload_widget.dart';
 import 'cv_europass_pdf.dart';
+import 'cv_lavori.dart';
 import 'foto_ritaglio_screen.dart';
 
 // ---------------------------------------------------------------------------
@@ -57,8 +58,15 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
 
   // Step 4 - Esperienze
   final List<_Esperienza> _esperienze = [];
-  final _lavoroCercatoCtrl = TextEditingController();
+  final _lavoroCercatoCtrl = TextEditingController(); // lavoro scritto a mano
+  final Set<String> _lavoriCercati = {};
   bool _isGenerating = false;
+
+  // Lavori toccati nell'elenco + quello eventualmente scritto a mano
+  String get _posizione => [
+        ..._lavoriCercati,
+        if (_lavoroCercatoCtrl.text.trim().isNotEmpty) _lavoroCercatoCtrl.text.trim(),
+      ].join(', ');
 
   // Step 5 - Patente e Lingue
   bool _haPatente = false;
@@ -76,29 +84,6 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
     'Spagnolo', 'Tagalog', 'Ucraino', 'Altro',
   ];
   static const _patenteOpts = ['A', 'B', 'C', 'D', 'E'];
-
-  // Suggerimenti lavori per categoria
-  static const _jobSuggestions = <String, List<String>>{
-    'operaio': ['Operaio generico', 'Operaio metalmeccanico', 'Operaio edile', 'Operaio di produzione', 'Addetto linea di montaggio', 'Saldatore', 'Carpentiere', 'Tornitore CNC'],
-    'magazzin': ['Magazziniere', 'Carrellista', 'Addetto logistica', 'Preparatore ordini', 'Addetto spedizioni', 'Mulettista'],
-    'pulizi': ['Addetto pulizie', 'Operatore ecologico', 'Addetto sanificazione', 'Cameriera ai piani'],
-    'ristoraz': ['Cuoco', 'Aiuto cuoco', 'Cameriere', 'Barista', 'Lavapiatti', 'Pizzaiolo', 'Addetto mensa'],
-    'cucina': ['Cuoco', 'Aiuto cuoco', 'Pizzaiolo', 'Pasticcere', 'Addetto mensa'],
-    'edil': ['Muratore', 'Carpentiere', 'Piastrellista', 'Imbianchino', 'Elettricista', 'Idraulico', 'Manovale edile'],
-    'trasport': ['Autista', 'Corriere', 'Autista consegne', 'Rider', 'Autista bus', 'Camionista'],
-    'autist': ['Autista patente B', 'Autista patente C', 'Camionista', 'Corriere', 'Autista consegne', 'Autista NCC'],
-    'vendita': ['Commesso', 'Addetto vendite', 'Cassiere', 'Visual merchandiser', 'Promoter'],
-    'agricol': ['Bracciante agricolo', 'Operaio agricolo', 'Raccoglitore', 'Giardiniere', 'Vivaista'],
-    'facchin': ['Facchino', 'Addetto carico/scarico', 'Magazziniere', 'Movimentatore merci'],
-    'confezion': ['Addetto confezionamento', 'Operaio confezionamento', 'Addetto packaging', 'Operaio alimentare'],
-    'badant': ['Badante', 'Assistente familiare', 'OSS', 'Assistente anziani'],
-    'colf': ['Colf', 'Collaboratrice domestica', 'Baby sitter', 'Governante'],
-    'sanita': ['Infermiere', 'OSS', 'Assistente sanitario', 'Operatore socio-sanitario', 'Ausiliario ospedaliero'],
-    'estetic': ['Parrucchiere', 'Barbiere', 'Estetista', 'Manicurista', 'Massaggiatore', 'Truccatore'],
-    'meccanic': ['Meccanico auto', 'Carrozziere', 'Gommista', 'Elettrauto', 'Meccanico moto'],
-    'portier': ['Portiere', 'Custode', 'Vigilanza', 'Guardia giurata', 'Steward'],
-    'lavander': ['Addetto lavanderia', 'Stiratrice', 'Lavasecco', 'Operatore tintoria'],
-  };
 
   // Preview rasterized images (one per style)
   final Map<int, Uint8List?> _previewBytes = {};
@@ -196,8 +181,13 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
 
   // ── AI: Genera esperienze ──
   Future<void> _generateExperiences() async {
-    final lavoro = _lavoroCercatoCtrl.text.trim();
-    if (lavoro.isEmpty) return;
+    final lavoro = _posizione;
+    if (lavoro.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Prima scegli o scrivi il lavoro che cerchi.')),
+      );
+      return;
+    }
     setState(() => _isGenerating = true);
 
     final existing = _esperienze.where((e) => !e.isAi).map((e) => '${e.ruolo} presso ${e.azienda}').join(', ');
@@ -513,122 +503,92 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
   // ══════════════════════════════════════════════════════════════
   // STEP 4: ESPERIENZE LAVORATIVE
   // ══════════════════════════════════════════════════════════════
-  List<Widget> _buildJobSuggestions() {
-    final input = _lavoroCercatoCtrl.text.trim().toLowerCase();
-    final suggestions = <String>{};
-    for (final entry in _jobSuggestions.entries) {
-      if (input.contains(entry.key) || entry.key.contains(input)) {
-        suggestions.addAll(entry.value);
-      }
-    }
-    if (suggestions.isEmpty) return [];
-    return [
-      const SizedBox(height: 8),
-      Wrap(
-        spacing: 6,
-        runSpacing: 6,
-        children: suggestions.map((job) => GestureDetector(
-          onTap: () {
-            _lavoroCercatoCtrl.text = job;
-            setState(() {});
-          },
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.purple.shade200),
-            ),
-            child: Text(job, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.purple.shade700)),
-          ),
-        )).toList(),
-      ),
-    ];
-  }
-
   Widget _step4Esperienze() {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      // AI Generator
-      Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: const Color(0xFFF3E5F5),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.purple.shade200),
-        ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Row(children: [
-            Icon(Icons.auto_awesome, color: Colors.purple, size: 20),
-            SizedBox(width: 8),
-            Text('AI Completa il CV', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.purple)),
-          ]),
-          const SizedBox(height: 8),
-          const Text('Scrivi che lavoro cerchi e AI aggiunge esperienze', style: TextStyle(fontSize: 12, color: AppColors.textMedium)),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _lavoroCercatoCtrl,
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              hintText: 'Es: operaio, magazziniere, pulizie...',
-              hintStyle: const TextStyle(fontSize: 13),
-              filled: true, fillColor: Colors.white,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            ),
-          ),
-          // Suggerimenti smart
-          if (_lavoroCercatoCtrl.text.trim().length >= 3)
-            ..._buildJobSuggestions(),
-          const SizedBox(height: 10),
-          GestureDetector(
-            onTap: _isGenerating ? null : _generateExperiences,
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(colors: [Color(0xFF7B1FA2), Color(0xFFAB47BC)]),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Center(child: _isGenerating
-                  ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Text('Genera Esperienze con AI', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
-              ),
-            ),
-          ),
-        ]),
-      ),
-      const SizedBox(height: 16),
-      // Esperienze list
-      Row(children: [
-        const Text('Le tue esperienze', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textDark)),
-        const Spacer(),
-        GestureDetector(
-          onTap: () {
-            setState(() => _esperienze.add(_Esperienza()));
-          },
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(color: AppColors.primary.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8)),
-            child: const Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.add, size: 16, color: AppColors.primary),
-              SizedBox(width: 4),
-              Text('Aggiungi', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.primary)),
-            ]),
-          ),
-        ),
-      ]),
       const SizedBox(height: 8),
-      if (_esperienze.isEmpty)
-        Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(color: Colors.grey.shade50, borderRadius: BorderRadius.circular(12)),
-          child: const Center(child: Text('Nessuna esperienza. Aggiungi manualmente o usa AI!', style: TextStyle(color: AppColors.textLight, fontSize: 13))),
+      const Text('Che lavoro cerchi?', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.textDark)),
+      const SizedBox(height: 4),
+      const Text('Tocca una categoria e scegli. Puoi sceglierne più di uno.', style: TextStyle(fontSize: 12, color: AppColors.textMedium)),
+      const SizedBox(height: 10),
+      if (_lavoriCercati.isNotEmpty) ...[
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: _lavoriCercati.map((l) => InputChip(
+            label: Text(l, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.white)),
+            backgroundColor: AppColors.primary,
+            deleteIconColor: Colors.white,
+            onDeleted: () => setState(() => _lavoriCercati.remove(l)),
+          )).toList(),
         ),
+        const SizedBox(height: 8),
+      ],
+      SceltaLavori(
+        selezionati: _lavoriCercati,
+        onTocca: (l) => setState(() => _lavoriCercati.contains(l) ? _lavoriCercati.remove(l) : _lavoriCercati.add(l)),
+      ),
+      const SizedBox(height: 4),
+      _field(_lavoroCercatoCtrl, 'Altro lavoro (scrivi qui)', Icons.edit),
+      const SizedBox(height: 14),
+      const Text('Esperienze che hai fatto', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.textDark)),
+      const SizedBox(height: 10),
+      _bottoneEsperienza(Icons.list_alt, 'Scegli dalla lista', _scegliEsperienza, pieno: true),
+      const SizedBox(height: 8),
+      _bottoneEsperienza(Icons.edit, 'Scrivi a mano', () => setState(() => _esperienze.add(_Esperienza()))),
+      const SizedBox(height: 8),
+      _bottoneEsperienza(
+        Icons.auto_awesome,
+        _isGenerating ? 'Attendi...' : "Falle scrivere all'AI",
+        _isGenerating ? () {} : _generateExperiences,
+      ),
+      const SizedBox(height: 12),
       ..._esperienze.asMap().entries.map((entry) => _buildEsperienzaCard(entry.key, entry.value)),
     ]);
   }
 
+  Widget _bottoneEsperienza(IconData icon, String testo, VoidCallback onTap, {bool pieno = false}) {
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton.icon(
+        onPressed: onTap,
+        icon: Icon(icon, size: 19),
+        label: Text(testo, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+        style: OutlinedButton.styleFrom(
+          backgroundColor: pieno ? AppColors.primary : Colors.white,
+          foregroundColor: pieno ? Colors.white : AppColors.primary,
+          side: const BorderSide(color: AppColors.primary),
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      ),
+    );
+  }
+
+  // Si tocca il lavoro: l'esperienza arriva gia' con le mansioni scritte
+  Future<void> _scegliEsperienza() async {
+    final lavoro = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.background,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.75,
+          child: ListView(padding: const EdgeInsets.all(16), children: [
+            const Text('Che lavoro hai fatto?', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.textDark)),
+            const SizedBox(height: 12),
+            SceltaLavori(onTocca: (l) => Navigator.pop(ctx, l)),
+          ]),
+        ),
+      ),
+    );
+    if (lavoro == null || !mounted) return;
+    setState(() => _esperienze.add(_Esperienza(ruolo: lavoro, descrizione: descrizioneLavoro(lavoro))));
+  }
+
   Widget _buildEsperienzaCard(int index, _Esperienza e) {
     return Container(
+      key: ObjectKey(e),
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -652,26 +612,32 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
           ),
         ]),
         const SizedBox(height: 8),
-        _miniField('Azienda', e.azienda, (v) => e.azienda = v),
-        _miniField('Ruolo', e.ruolo, (v) => e.ruolo = v),
-        _miniField('Periodo (es: 01/2022 - 06/2023)', e.dalAl, (v) => e.dalAl = v),
-        _miniField('Descrizione mansioni', e.descrizione, (v) => e.descrizione = v),
+        _miniField(e, 'Dove hai lavorato (azienda)', e.azienda, (v) => e.azienda = v),
+        _miniField(e, 'Quando (es: 2022 - 2024)', e.dalAl, (v) => e.dalAl = v),
+        _miniField(e, 'Lavoro', e.ruolo, (v) => e.ruolo = v),
+        _miniField(e, 'Cosa facevi', e.descrizione, (v) => e.descrizione = v, righe: 3),
       ]),
     );
   }
 
-  Widget _miniField(String label, String value, ValueChanged<String> onChanged) {
+  // initialValue (e non un controller ricreato a ogni build): altrimenti
+  // quando si apre la tastiera il testo e il cursore si resettano.
+  Widget _miniField(_Esperienza e, String label, String value, ValueChanged<String> onChanged, {int righe = 1}) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: TextField(
-        controller: TextEditingController(text: value),
+      padding: const EdgeInsets.only(bottom: 8),
+      child: TextFormField(
+        key: ValueKey((e, label)),
+        initialValue: value,
         onChanged: onChanged,
-        style: const TextStyle(fontSize: 13),
+        minLines: 1,
+        maxLines: righe,
+        textCapitalization: TextCapitalization.sentences,
+        style: const TextStyle(fontSize: 14),
         decoration: InputDecoration(
           labelText: label,
-          labelStyle: const TextStyle(fontSize: 12),
+          labelStyle: const TextStyle(fontSize: 13),
           isDense: true,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: Colors.grey.shade300)),
           enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: Colors.grey.shade300)),
         ),
@@ -917,7 +883,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
             isAi: e.isAi,
           ),
       ],
-      posizione: t(_lavoroCercatoCtrl),
+      posizione: soloLatin1(_posizione),
       haPatente: _haPatente,
       patenti: _patenti.toList()..sort(),
       linguaMadre: _linguaMadre,
