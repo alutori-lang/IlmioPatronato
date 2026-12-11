@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:printing/printing.dart';
 import 'device_id_service.dart';
+import 'file_tipo.dart';
 import 'web_search_service.dart';
 
 // ---------------------------------------------------------------------------
@@ -37,7 +40,7 @@ class GeminiService {
   Future<bool> testConnection() async {
     try {
       final response = await http.post(
-        _endpoint(_modelFast),
+        _endpoint(_model),
         headers: await _headers(),
         body: jsonEncode({
           'contents': [
@@ -97,8 +100,9 @@ class GeminiService {
       };
     }
 
-    // Con Google Search serve il modello full, non flash-lite
-    final modelToUse = useGoogleSearch ? _model : _modelFast;
+    // Se un modello ha finito le richieste del giorno si passa all'altro.
+    // Con Google Search serve il modello full.
+    final modelli = useGoogleSearch ? [_model] : [_model, _modelFast];
     final headers = await _headers();
     final encodedBody = jsonEncode(body);
 
@@ -110,7 +114,8 @@ class GeminiService {
     for (int attempt = 0; attempt < 3; attempt++) {
       try {
         final response = await http
-            .post(_endpoint(modelToUse), headers: headers, body: encodedBody)
+            .post(_endpoint(modelli[attempt % modelli.length]),
+                headers: headers, body: encodedBody)
             .timeout(Duration(seconds: timeoutSeconds));
         lastResponse = response;
         if (response.statusCode != 429 && response.statusCode != 503) {
@@ -162,95 +167,137 @@ class GeminiService {
   }
 
   // ── Analisi documento (immagine o PDF) ──
+  static const _fileNonLetto =
+      'Non sono riuscito a leggere questo file. Fai una foto nitida del documento, con tutta la pagina visibile, e caricala.';
+
   Future<AiResponse> analyzeDocument({
     required File imageFile,
     required String prompt,
     String? systemPrompt,
   }) async {
-    final ext = imageFile.path.split('.').last.toLowerCase();
-
     try {
       final bytes = await imageFile.readAsBytes();
       final sizeMb = bytes.lengthInBytes / (1024 * 1024);
-      debugPrint('[Gemini] analyzeDocument: file=${imageFile.path} ext=$ext size=${sizeMb.toStringAsFixed(2)}MB');
+      final mimeType = tipoDaContenuto(bytes);
+      debugPrint('[Gemini] analyzeDocument: tipo=$mimeType size=${sizeMb.toStringAsFixed(2)}MB');
 
+      if (bytes.isEmpty) {
+        return AiResponse.error('Il file è vuoto. Scaricalo di nuovo e riprova.');
+      }
+      if (mimeType == null) {
+        return AiResponse.error('Questo tipo di file non si può leggere. Carica un PDF o una foto.');
+      }
       // Gemini inline_data limit ≈ 20 MB (after base64). Reject early to avoid a 400.
       if (bytes.lengthInBytes > 18 * 1024 * 1024) {
         return AiResponse.error(
             'File troppo grande (${sizeMb.toStringAsFixed(1)} MB). Max 18 MB. Prova una foto più piccola o un PDF ridotto.');
       }
 
-      final base64Data = base64Encode(bytes);
-      final mimeType = ext == 'pdf' ? 'application/pdf'
-          : ext == 'png' ? 'image/png'
-          : ext == 'webp' ? 'image/webp'
-          : ext == 'gif' ? 'image/gif'
-          : 'image/jpeg';
+      var response = await _inviaDocumento(
+          [(mimeType, bytes)], prompt, systemPrompt);
 
-      final parts = <Map<String, dynamic>>[
-        {
-          'inline_data': {
-            'mime_type': mimeType,
-            'data': base64Data,
-          },
-        },
-        {'text': prompt},
-      ];
-
-      final promptLower = prompt.toLowerCase();
-      final expectsJson = promptLower.contains('json');
-
-      final body = <String, dynamic>{
-        'contents': [
-          {'role': 'user', 'parts': parts},
-        ],
-        'generationConfig': {
-          'maxOutputTokens': 4096,
-          if (expectsJson) 'responseMimeType': 'application/json',
-        },
-      };
-      if (systemPrompt != null && systemPrompt.isNotEmpty) {
-        body['systemInstruction'] = {
-          'parts': [{'text': systemPrompt}],
-        };
-      }
-
-      debugPrint('[Gemini] POST $_model (mime=$mimeType, base64Len=${base64Data.length})');
-
-      // Retry on 429 (rate limit) / 503 (overload) with exponential backoff:
-      // 1.5s, 3s, 6s. Total max wait ≈ 10.5s before surfacing the error.
-      final headers = await _headers();
-      http.Response? response;
-      int delayMs = 1500;
-      for (int attempt = 0; attempt < 3; attempt++) {
-        response = await http.post(
-          _endpoint(_model),
-          headers: headers,
-          body: jsonEncode(body),
-        ).timeout(const Duration(seconds: 90));
-
-        if (response.statusCode != 429 && response.statusCode != 503) break;
-        debugPrint('[Gemini] rate-limited (${response.statusCode}), retrying in ${delayMs}ms (attempt ${attempt + 1}/3)');
-        if (attempt == 2) break;
-        await Future.delayed(Duration(milliseconds: delayMs));
-        delayMs *= 2;
-      }
-
-      debugPrint('[Gemini] status=${response!.statusCode} bodyLen=${response.body.length}');
-      if (response.statusCode != 200) {
-        debugPrint('[Gemini] body: ${response.body.substring(0, response.body.length.clamp(0, 1500))}');
+      // 400 = l'AI non riesce ad aprire il file così com'è: lo convertiamo
+      // in immagini e riproviamo.
+      if (response.statusCode == 400) {
+        final immagini = await _comeImmagini(bytes, mimeType);
+        if (immagini.isNotEmpty) {
+          response = await _inviaDocumento(immagini, prompt, systemPrompt);
+        }
+        if (response.statusCode == 400) {
+          final protetto = mimeType == 'application/pdf' &&
+              String.fromCharCodes(bytes).contains('/Encrypt');
+          return AiResponse.error(protetto
+              ? 'Questo PDF è protetto da password. Aprilo, fai uno screenshot della pagina e carica lo screenshot.'
+              : _fileNonLetto);
+        }
       }
       return _parseResponse(response);
     } on TimeoutException {
       debugPrint('[Gemini] TimeoutException');
-      return AiResponse.error('Timeout analisi documento (90s). Riprova con file più piccolo o rete migliore.');
+      return AiResponse.error('L\'analisi sta impiegando troppo. Controlla la connessione e riprova.');
     } on SocketException catch (e) {
       debugPrint('[Gemini] SocketException: $e');
       return AiResponse.error('Nessuna connessione internet.');
     } catch (e, st) {
       debugPrint('[Gemini] Exception: $e\n$st');
-      return AiResponse.error('Errore analisi documento: $e');
+      return AiResponse.error(_fileNonLetto);
     }
+  }
+
+  Future<http.Response> _inviaDocumento(
+    List<(String, Uint8List)> file,
+    String prompt,
+    String? systemPrompt,
+  ) async {
+    final expectsJson = prompt.toLowerCase().contains('json');
+    final body = <String, dynamic>{
+      'contents': [
+        {
+          'role': 'user',
+          'parts': [
+            for (final (mime, dati) in file)
+              {
+                'inline_data': {'mime_type': mime, 'data': base64Encode(dati)},
+              },
+            {'text': prompt},
+          ],
+        },
+      ],
+      'generationConfig': {
+        'maxOutputTokens': 4096,
+        if (expectsJson) 'responseMimeType': 'application/json',
+      },
+    };
+    if (systemPrompt != null && systemPrompt.isNotEmpty) {
+      body['systemInstruction'] = {
+        'parts': [{'text': systemPrompt}],
+      };
+    }
+
+    // Su 429 (limite) / 503 (sovraccarico) si riprova alternando i due modelli.
+    final headers = await _headers();
+    final encodedBody = jsonEncode(body);
+    const modelli = [_model, _modelFast, _model];
+    late http.Response response;
+    int delayMs = 1500;
+    for (int attempt = 0; attempt < modelli.length; attempt++) {
+      response = await http
+          .post(_endpoint(modelli[attempt]), headers: headers, body: encodedBody)
+          .timeout(const Duration(seconds: 90));
+      if (response.statusCode != 429 && response.statusCode != 503) break;
+      if (attempt == modelli.length - 1) break;
+      await Future.delayed(Duration(milliseconds: delayMs));
+      delayMs *= 2;
+    }
+
+    debugPrint('[Gemini] status=${response.statusCode} bodyLen=${response.body.length}');
+    if (response.statusCode != 200) {
+      debugPrint('[Gemini] body: ${response.body.substring(0, response.body.length.clamp(0, 1500))}');
+    }
+    return response;
+  }
+
+  // Le pagine del PDF (massimo 4) o la foto, riscritte come PNG.
+  Future<List<(String, Uint8List)>> _comeImmagini(
+      Uint8List bytes, String mimeType) async {
+    final immagini = <(String, Uint8List)>[];
+    try {
+      if (mimeType == 'application/pdf') {
+        await for (final pagina in Printing.raster(Uint8List.fromList(bytes), dpi: 150)) {
+          immagini.add(('image/png', await pagina.toPng()));
+          if (immagini.length == 4) break;
+        }
+      } else {
+        final codec = await ui.instantiateImageCodec(bytes,
+            targetWidth: 1600, allowUpscaling: false);
+        final frame = await codec.getNextFrame();
+        final dati = await frame.image.toByteData(format: ui.ImageByteFormat.png);
+        if (dati != null) immagini.add(('image/png', dati.buffer.asUint8List()));
+      }
+    } catch (e) {
+      debugPrint('[Gemini] conversione non riuscita: $e');
+    }
+    return immagini;
   }
 
   // ── Chat con immagine allegata ──
@@ -303,16 +350,11 @@ class GeminiService {
       return AiResponse.error('Servizio AI momentaneamente sovraccarico. Riprova tra 30 secondi.');
     } else if (response.statusCode == 503) {
       return AiResponse.error('Servizio AI temporaneamente non disponibile. Riprova tra qualche minuto.');
-    } else if (response.statusCode == 401 || response.statusCode == 403) {
-      return AiResponse.error('API Key non valida o senza permessi.');
     } else {
-      try {
-        final json = jsonDecode(response.body);
-        final msg = json['error']?['message'] ?? 'Errore sconosciuto';
-        return AiResponse.error('Errore API (${response.statusCode}): $msg');
-      } catch (_) {
-        return AiResponse.error('Errore API (${response.statusCode})');
-      }
+      // L'utente non deve mai vedere codici o messaggi tecnici.
+      debugPrint('[Gemini] errore ${response.statusCode}');
+      return AiResponse.error(
+          'Il servizio AI non è disponibile in questo momento. Riprova tra poco.');
     }
   }
 

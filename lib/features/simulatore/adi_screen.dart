@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'calcoli_2026.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -43,14 +44,14 @@ class _AdiScreenState extends State<AdiScreen>
   late Animation<Offset> _slideAnim;
 
   // ADI thresholds
-  static const double _iseeMax = 9360.00;
+  static const double _iseeMax = adiIseeMax;
   static const double _immobiliareMax = 30000.00;
   static const double _mobiliareBase = 6000.00;
   static const double _mobiliarePerComponente = 2000.00;
   static const double _mobiliareMax = 10000.00;
   static const double _mobiliarePerMinoreExtra = 1000.00;
   static const int _anniResidenzaMin = 5;
-  static const double _importoBase = 500.00;
+  static const double _importoBase = adiImportoBase;
 
   @override
   void initState() {
@@ -72,11 +73,7 @@ class _AdiScreenState extends State<AdiScreen>
     super.dispose();
   }
 
-  double _pAi(dynamic v) {
-    if (v == null) return 0;
-    final s = v.toString().replaceAll('€', '').replaceAll(' ', '').replaceAll('.', '').replaceAll(',', '.');
-    return double.tryParse(s) ?? 0;
-  }
+  double _pAi(dynamic v) => importoDaAi(v);
 
   Future<void> _pickPdf() async {
     final file = await pickPdfFile();
@@ -282,14 +279,8 @@ Importi come numeri senza simbolo €. Se un campo non è leggibile, metti null.
   }
 
   double _calcolaImporto(int minori, int disabili, int over60, int componenti) {
-    double scala = 1.0;
-    scala += disabili * 0.50;
-    scala += over60 * 0.40;
-    final altriMaggiorenni = (componenti - 1 - disabili - over60 - minori).clamp(0, componenti);
-    if (minori > 0 && altriMaggiorenni > 0) {
-      scala += altriMaggiorenni * 0.40;
-    }
-    scala += minori * 0.15;
+    final scala = adiScala(
+        minori: minori, disabili: disabili, over60: over60, componenti: componenti);
     return _importoBase * scala;
   }
 
@@ -393,7 +384,7 @@ Importi come numeri senza simbolo €. Se un campo non è leggibile, metti null.
               style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold),
             ),
             if (_isEligible)
-              _pdfRow('Importo stimato', '\u20AC ${_importoStimato.toStringAsFixed(0)}/mese'),
+              _pdfRow('Importo massimo', '\u20AC ${_importoStimato.toStringAsFixed(0)}/mese'),
             pw.SizedBox(height: 12),
             pw.Text('Dettaglio requisiti:', style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold)),
             pw.SizedBox(height: 8),

@@ -13,9 +13,12 @@ import 'package:share_plus/share_plus.dart';
 import '../../config/constants.dart';
 import '../../core/services/gemini_service.dart';
 import '../../core/widgets/document_upload_widget.dart';
+import 'cv_europass_pdf.dart';
+import 'cv_lavori.dart';
+import 'foto_ritaglio_screen.dart';
 
 // ---------------------------------------------------------------------------
-// GENERATORE CV — Semplice, 6 Step, 10 Stili
+// GENERATORE CV — Semplice, 6 Step, 13 Stili (i primi 4 sono Europass)
 // ---------------------------------------------------------------------------
 
 class CvEuropassScreen extends StatefulWidget {
@@ -35,6 +38,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
 
   // Step 1 - Foto
   File? _photo;
+  File? _photoOriginale;
 
   // Step 2 - Dati personali
   final _nomeCtrl = TextEditingController();
@@ -54,8 +58,15 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
 
   // Step 4 - Esperienze
   final List<_Esperienza> _esperienze = [];
-  final _lavoroCercatoCtrl = TextEditingController();
+  final _lavoroCercatoCtrl = TextEditingController(); // lavoro scritto a mano
+  final Set<String> _lavoriCercati = {};
   bool _isGenerating = false;
+
+  // Lavori toccati nell'elenco + quello eventualmente scritto a mano
+  String get _posizione => [
+        ..._lavoriCercati,
+        if (_lavoroCercatoCtrl.text.trim().isNotEmpty) _lavoroCercatoCtrl.text.trim(),
+      ].join(', ');
 
   // Step 5 - Patente e Lingue
   bool _haPatente = false;
@@ -73,29 +84,6 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
     'Spagnolo', 'Tagalog', 'Ucraino', 'Altro',
   ];
   static const _patenteOpts = ['A', 'B', 'C', 'D', 'E'];
-
-  // Suggerimenti lavori per categoria
-  static const _jobSuggestions = <String, List<String>>{
-    'operaio': ['Operaio generico', 'Operaio metalmeccanico', 'Operaio edile', 'Operaio di produzione', 'Addetto linea di montaggio', 'Saldatore', 'Carpentiere', 'Tornitore CNC'],
-    'magazzin': ['Magazziniere', 'Carrellista', 'Addetto logistica', 'Preparatore ordini', 'Addetto spedizioni', 'Mulettista'],
-    'pulizi': ['Addetto pulizie', 'Operatore ecologico', 'Addetto sanificazione', 'Cameriera ai piani'],
-    'ristoraz': ['Cuoco', 'Aiuto cuoco', 'Cameriere', 'Barista', 'Lavapiatti', 'Pizzaiolo', 'Addetto mensa'],
-    'cucina': ['Cuoco', 'Aiuto cuoco', 'Pizzaiolo', 'Pasticcere', 'Addetto mensa'],
-    'edil': ['Muratore', 'Carpentiere', 'Piastrellista', 'Imbianchino', 'Elettricista', 'Idraulico', 'Manovale edile'],
-    'trasport': ['Autista', 'Corriere', 'Autista consegne', 'Rider', 'Autista bus', 'Camionista'],
-    'autist': ['Autista patente B', 'Autista patente C', 'Camionista', 'Corriere', 'Autista consegne', 'Autista NCC'],
-    'vendita': ['Commesso', 'Addetto vendite', 'Cassiere', 'Visual merchandiser', 'Promoter'],
-    'agricol': ['Bracciante agricolo', 'Operaio agricolo', 'Raccoglitore', 'Giardiniere', 'Vivaista'],
-    'facchin': ['Facchino', 'Addetto carico/scarico', 'Magazziniere', 'Movimentatore merci'],
-    'confezion': ['Addetto confezionamento', 'Operaio confezionamento', 'Addetto packaging', 'Operaio alimentare'],
-    'badant': ['Badante', 'Assistente familiare', 'OSS', 'Assistente anziani'],
-    'colf': ['Colf', 'Collaboratrice domestica', 'Baby sitter', 'Governante'],
-    'sanita': ['Infermiere', 'OSS', 'Assistente sanitario', 'Operatore socio-sanitario', 'Ausiliario ospedaliero'],
-    'estetic': ['Parrucchiere', 'Barbiere', 'Estetista', 'Manicurista', 'Massaggiatore', 'Truccatore'],
-    'meccanic': ['Meccanico auto', 'Carrozziere', 'Gommista', 'Elettrauto', 'Meccanico moto'],
-    'portier': ['Portiere', 'Custode', 'Vigilanza', 'Guardia giurata', 'Steward'],
-    'lavander': ['Addetto lavanderia', 'Stiratrice', 'Lavasecco', 'Operatore tintoria'],
-  };
 
   // Preview rasterized images (one per style)
   final Map<int, Uint8List?> _previewBytes = {};
@@ -141,7 +129,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
 
   Future<void> _buildAllPreviews() async {
     final sample = _sampleData();
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < nomiStiliEuropass.length + 9; i++) {
       try {
         final pdf = _buildPdf(sample, i);
         final bytes = await pdf.save();
@@ -193,8 +181,13 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
 
   // ── AI: Genera esperienze ──
   Future<void> _generateExperiences() async {
-    final lavoro = _lavoroCercatoCtrl.text.trim();
-    if (lavoro.isEmpty) return;
+    final lavoro = _posizione;
+    if (lavoro.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Prima scegli o scrivi il lavoro che cerchi.')),
+      );
+      return;
+    }
     setState(() => _isGenerating = true);
 
     final existing = _esperienze.where((e) => !e.isAi).map((e) => '${e.ruolo} presso ${e.azienda}').join(', ');
@@ -240,7 +233,23 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
   // ── Pick photo ──
   Future<void> _pickPhoto(ImageSource src) async {
     final file = await pickImage(src);
-    if (file != null) setState(() => _photo = file);
+    if (file == null || !mounted) return;
+    setState(() {
+      _photoOriginale = file;
+      _photo = file;
+    });
+    await _sistemaFoto();
+  }
+
+  // Sposta e ingrandisce la foto (si riparte sempre da quella intera)
+  Future<void> _sistemaFoto() async {
+    final originale = _photoOriginale;
+    if (originale == null) return;
+    final ritagliata = await Navigator.push<File>(
+      context,
+      MaterialPageRoute(builder: (_) => FotoRitaglioScreen(foto: originale)),
+    );
+    if (ritagliata != null && mounted) setState(() => _photo = ritagliata);
   }
 
   void _showPickerSheet(String title, void Function(ImageSource) onPick) {
@@ -381,7 +390,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
       const SizedBox(height: 16),
       const Text('Aggiungi una foto profilo', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textDark)),
       const SizedBox(height: 6),
-      const Text('Opzionale — puoi saltare questo step', style: TextStyle(fontSize: 13, color: AppColors.textLight)),
+      const Text('Opzionale — puoi fare il CV anche senza', style: TextStyle(fontSize: 13, color: AppColors.textLight)),
       const SizedBox(height: 30),
       GestureDetector(
         onTap: () => _showPickerSheet('Foto Profilo', _pickPhoto),
@@ -399,11 +408,35 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
       if (_photo != null) ...[
         const SizedBox(height: 12),
         TextButton.icon(
-          onPressed: () => setState(() => _photo = null),
+          onPressed: _sistemaFoto,
+          icon: const Icon(Icons.open_with, size: 18, color: AppColors.primary),
+          label: const Text('Sposta / ingrandisci', style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700)),
+        ),
+        TextButton.icon(
+          onPressed: () => setState(() {
+            _photo = null;
+            _photoOriginale = null;
+          }),
           icon: const Icon(Icons.delete, size: 18, color: Colors.red),
           label: const Text('Rimuovi foto', style: TextStyle(color: Colors.red)),
         ),
       ],
+      const SizedBox(height: 16),
+      OutlinedButton.icon(
+        onPressed: () => setState(() {
+          _photo = null;
+          _photoOriginale = null;
+          _step++;
+        }),
+        icon: const Icon(Icons.no_photography, size: 20),
+        label: const Text('Continua senza foto'),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: AppColors.primary,
+          side: const BorderSide(color: AppColors.primary),
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      ),
     ]);
   }
 
@@ -470,122 +503,92 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
   // ══════════════════════════════════════════════════════════════
   // STEP 4: ESPERIENZE LAVORATIVE
   // ══════════════════════════════════════════════════════════════
-  List<Widget> _buildJobSuggestions() {
-    final input = _lavoroCercatoCtrl.text.trim().toLowerCase();
-    final suggestions = <String>{};
-    for (final entry in _jobSuggestions.entries) {
-      if (input.contains(entry.key) || entry.key.contains(input)) {
-        suggestions.addAll(entry.value);
-      }
-    }
-    if (suggestions.isEmpty) return [];
-    return [
-      const SizedBox(height: 8),
-      Wrap(
-        spacing: 6,
-        runSpacing: 6,
-        children: suggestions.map((job) => GestureDetector(
-          onTap: () {
-            _lavoroCercatoCtrl.text = job;
-            setState(() {});
-          },
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.purple.shade200),
-            ),
-            child: Text(job, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.purple.shade700)),
-          ),
-        )).toList(),
-      ),
-    ];
-  }
-
   Widget _step4Esperienze() {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      // AI Generator
-      Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: const Color(0xFFF3E5F5),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.purple.shade200),
-        ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Row(children: [
-            Icon(Icons.auto_awesome, color: Colors.purple, size: 20),
-            SizedBox(width: 8),
-            Text('AI Completa il CV', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.purple)),
-          ]),
-          const SizedBox(height: 8),
-          const Text('Scrivi che lavoro cerchi e AI aggiunge esperienze', style: TextStyle(fontSize: 12, color: AppColors.textMedium)),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _lavoroCercatoCtrl,
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              hintText: 'Es: operaio, magazziniere, pulizie...',
-              hintStyle: const TextStyle(fontSize: 13),
-              filled: true, fillColor: Colors.white,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            ),
-          ),
-          // Suggerimenti smart
-          if (_lavoroCercatoCtrl.text.trim().length >= 3)
-            ..._buildJobSuggestions(),
-          const SizedBox(height: 10),
-          GestureDetector(
-            onTap: _isGenerating ? null : _generateExperiences,
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(colors: [Color(0xFF7B1FA2), Color(0xFFAB47BC)]),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Center(child: _isGenerating
-                  ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Text('Genera Esperienze con AI', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
-              ),
-            ),
-          ),
-        ]),
-      ),
-      const SizedBox(height: 16),
-      // Esperienze list
-      Row(children: [
-        const Text('Le tue esperienze', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textDark)),
-        const Spacer(),
-        GestureDetector(
-          onTap: () {
-            setState(() => _esperienze.add(_Esperienza()));
-          },
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(color: AppColors.primary.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8)),
-            child: const Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.add, size: 16, color: AppColors.primary),
-              SizedBox(width: 4),
-              Text('Aggiungi', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.primary)),
-            ]),
-          ),
-        ),
-      ]),
       const SizedBox(height: 8),
-      if (_esperienze.isEmpty)
-        Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(color: Colors.grey.shade50, borderRadius: BorderRadius.circular(12)),
-          child: const Center(child: Text('Nessuna esperienza. Aggiungi manualmente o usa AI!', style: TextStyle(color: AppColors.textLight, fontSize: 13))),
+      const Text('Che lavoro cerchi?', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.textDark)),
+      const SizedBox(height: 4),
+      const Text('Tocca una categoria e scegli. Puoi sceglierne più di uno.', style: TextStyle(fontSize: 12, color: AppColors.textMedium)),
+      const SizedBox(height: 10),
+      if (_lavoriCercati.isNotEmpty) ...[
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: _lavoriCercati.map((l) => InputChip(
+            label: Text(l, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.white)),
+            backgroundColor: AppColors.primary,
+            deleteIconColor: Colors.white,
+            onDeleted: () => setState(() => _lavoriCercati.remove(l)),
+          )).toList(),
         ),
+        const SizedBox(height: 8),
+      ],
+      SceltaLavori(
+        selezionati: _lavoriCercati,
+        onTocca: (l) => setState(() => _lavoriCercati.contains(l) ? _lavoriCercati.remove(l) : _lavoriCercati.add(l)),
+      ),
+      const SizedBox(height: 4),
+      _field(_lavoroCercatoCtrl, 'Altro lavoro (scrivi qui)', Icons.edit),
+      const SizedBox(height: 14),
+      const Text('Esperienze che hai fatto', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.textDark)),
+      const SizedBox(height: 10),
+      _bottoneEsperienza(Icons.list_alt, 'Scegli dalla lista', _scegliEsperienza, pieno: true),
+      const SizedBox(height: 8),
+      _bottoneEsperienza(Icons.edit, 'Scrivi a mano', () => setState(() => _esperienze.add(_Esperienza()))),
+      const SizedBox(height: 8),
+      _bottoneEsperienza(
+        Icons.auto_awesome,
+        _isGenerating ? 'Attendi...' : "Falle scrivere all'AI",
+        _isGenerating ? () {} : _generateExperiences,
+      ),
+      const SizedBox(height: 12),
       ..._esperienze.asMap().entries.map((entry) => _buildEsperienzaCard(entry.key, entry.value)),
     ]);
   }
 
+  Widget _bottoneEsperienza(IconData icon, String testo, VoidCallback onTap, {bool pieno = false}) {
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton.icon(
+        onPressed: onTap,
+        icon: Icon(icon, size: 19),
+        label: Text(testo, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+        style: OutlinedButton.styleFrom(
+          backgroundColor: pieno ? AppColors.primary : Colors.white,
+          foregroundColor: pieno ? Colors.white : AppColors.primary,
+          side: const BorderSide(color: AppColors.primary),
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      ),
+    );
+  }
+
+  // Si tocca il lavoro: l'esperienza arriva gia' con le mansioni scritte
+  Future<void> _scegliEsperienza() async {
+    final lavoro = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.background,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.75,
+          child: ListView(padding: const EdgeInsets.all(16), children: [
+            const Text('Che lavoro hai fatto?', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.textDark)),
+            const SizedBox(height: 12),
+            SceltaLavori(onTocca: (l) => Navigator.pop(ctx, l)),
+          ]),
+        ),
+      ),
+    );
+    if (lavoro == null || !mounted) return;
+    setState(() => _esperienze.add(_Esperienza(ruolo: lavoro, descrizione: descrizioneLavoro(lavoro))));
+  }
+
   Widget _buildEsperienzaCard(int index, _Esperienza e) {
     return Container(
+      key: ObjectKey(e),
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -609,26 +612,32 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
           ),
         ]),
         const SizedBox(height: 8),
-        _miniField('Azienda', e.azienda, (v) => e.azienda = v),
-        _miniField('Ruolo', e.ruolo, (v) => e.ruolo = v),
-        _miniField('Periodo (es: 01/2022 - 06/2023)', e.dalAl, (v) => e.dalAl = v),
-        _miniField('Descrizione mansioni', e.descrizione, (v) => e.descrizione = v),
+        _miniField(e, 'Dove hai lavorato (azienda)', e.azienda, (v) => e.azienda = v),
+        _miniField(e, 'Quando (es: 2022 - 2024)', e.dalAl, (v) => e.dalAl = v),
+        _miniField(e, 'Lavoro', e.ruolo, (v) => e.ruolo = v),
+        _miniField(e, 'Cosa facevi', e.descrizione, (v) => e.descrizione = v, righe: 3),
       ]),
     );
   }
 
-  Widget _miniField(String label, String value, ValueChanged<String> onChanged) {
+  // initialValue (e non un controller ricreato a ogni build): altrimenti
+  // quando si apre la tastiera il testo e il cursore si resettano.
+  Widget _miniField(_Esperienza e, String label, String value, ValueChanged<String> onChanged, {int righe = 1}) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: TextField(
-        controller: TextEditingController(text: value),
+      padding: const EdgeInsets.only(bottom: 8),
+      child: TextFormField(
+        key: ValueKey((e, label)),
+        initialValue: value,
         onChanged: onChanged,
-        style: const TextStyle(fontSize: 13),
+        minLines: 1,
+        maxLines: righe,
+        textCapitalization: TextCapitalization.sentences,
+        style: const TextStyle(fontSize: 14),
         decoration: InputDecoration(
           labelText: label,
-          labelStyle: const TextStyle(fontSize: 12),
+          labelStyle: const TextStyle(fontSize: 13),
           isDense: true,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: Colors.grey.shade300)),
           enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: Colors.grey.shade300)),
         ),
@@ -710,11 +719,14 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
   // ══════════════════════════════════════════════════════════════
   Widget _stepStyleWithPreviews() {
     const names = [
-      'Classico', 'Moderno', 'Europass', 'Minimalista', 'Creativo',
+      ...nomiStiliEuropass,
+      'Classico', 'Moderno', 'Minimalista', 'Creativo',
       'Professionale', 'Elegante', 'Colorato', 'Tech', 'Semplice',
     ];
+    const bluEuropass = Color(0xFF0E4194);
     final accents = [
-      Colors.grey.shade800, Colors.blue.shade700, const Color(0xFF003399),
+      bluEuropass, bluEuropass, bluEuropass, bluEuropass,
+      Colors.grey.shade800, Colors.blue.shade700,
       Colors.grey.shade600, Colors.orange.shade700, const Color(0xFF1B5E20),
       Colors.brown.shade700, Colors.purple.shade700, Colors.teal.shade700, Colors.black87,
     ];
@@ -736,7 +748,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
           crossAxisSpacing: 14,
           childAspectRatio: 0.72, // A4 portrait-ish
         ),
-        itemCount: 10,
+        itemCount: names.length,
         itemBuilder: (_, i) {
           final selected = _selectedStyle == i;
           final accent = accents[i];
@@ -848,17 +860,30 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
       photoImage = pw.MemoryImage(await _photo!.readAsBytes());
     }
 
+    // Il PDF non sa scrivere certi caratteri (es. apostrofi curvi, lettere
+    // dell'est): vanno tradotti, altrimenti il CV non si genera.
+    String t(TextEditingController c) => soloLatin1(c.text.trim());
+
     final data = _CvData(
-      nome: nome,
-      dataNascita: _dataNascitaCtrl.text.trim(),
-      luogoNascita: _luogoNascitaCtrl.text.trim(),
-      nazionalita: _nazionalitaCtrl.text.trim(),
-      cf: _cfCtrl.text.trim(),
-      indirizzo: '${_indirizzoCtrl.text.trim()}, ${_capCtrl.text.trim()} ${_cittaCtrl.text.trim()}'.trim(),
-      telefono: _telCtrl.text.trim(),
-      email: _emailCtrl.text.trim(),
-      esperienze: _esperienze,
-      posizione: _lavoroCercatoCtrl.text.trim(),
+      nome: soloLatin1(nome),
+      dataNascita: t(_dataNascitaCtrl),
+      luogoNascita: t(_luogoNascitaCtrl),
+      nazionalita: t(_nazionalitaCtrl),
+      cf: t(_cfCtrl),
+      indirizzo: '${t(_indirizzoCtrl)}, ${t(_capCtrl)} ${t(_cittaCtrl)}'.trim(),
+      telefono: t(_telCtrl),
+      email: t(_emailCtrl),
+      esperienze: [
+        for (final e in _esperienze)
+          _Esperienza(
+            azienda: soloLatin1(e.azienda),
+            ruolo: soloLatin1(e.ruolo),
+            dalAl: soloLatin1(e.dalAl),
+            descrizione: soloLatin1(e.descrizione),
+            isAi: e.isAi,
+          ),
+      ],
+      posizione: soloLatin1(_posizione),
       haPatente: _haPatente,
       patenti: _patenti.toList()..sort(),
       linguaMadre: _linguaMadre,
@@ -896,7 +921,10 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
           label: 'APRI',
           textColor: Colors.white,
           onPressed: () {
-            Share.shareXFiles([XFile(file.path)], subject: filename);
+            // No interstitial on top of the share sheet.
+            AdService().withShareSheet(
+              () => Share.shareXFiles([XFile(file.path)], subject: filename),
+            );
           },
         ),
       ),
@@ -904,20 +932,42 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
   }
 
   pw.Document _buildPdf(_CvData d, int style) {
-    switch (style) {
+    if (style < nomiStiliEuropass.length) {
+      return cvEuropass(_datiEuropass(d), style);
+    }
+    switch (style - nomiStiliEuropass.length) {
       case 0: return _pdfClassico(d);
       case 1: return _pdfModerno(d);
-      case 2: return _pdfEuropass(d);
-      case 3: return _pdfMinimalista(d);
-      case 4: return _pdfCreativo(d);
-      case 5: return _pdfProfessionale(d);
-      case 6: return _pdfElegante(d);
-      case 7: return _pdfColorato(d);
-      case 8: return _pdfTech(d);
-      case 9: return _pdfSemplice(d);
+      case 2: return _pdfMinimalista(d);
+      case 3: return _pdfCreativo(d);
+      case 4: return _pdfProfessionale(d);
+      case 5: return _pdfElegante(d);
+      case 6: return _pdfColorato(d);
+      case 7: return _pdfTech(d);
+      case 8: return _pdfSemplice(d);
       default: return _pdfClassico(d);
     }
   }
+
+  CvDati _datiEuropass(_CvData d) => CvDati(
+        nome: d.nome,
+        dataNascita: d.dataNascita,
+        luogoNascita: d.luogoNascita,
+        nazionalita: d.nazionalita,
+        cf: d.cf,
+        indirizzo: d.indirizzo,
+        telefono: d.telefono,
+        email: d.email,
+        posizione: d.posizione,
+        linguaMadre: d.linguaMadre,
+        italiano: d.italianoLevel,
+        esperienze: [
+          for (final e in d.esperienze)
+            CvEsperienza(e.ruolo, e.azienda, e.dalAl, e.descrizione),
+        ],
+        patenti: d.haPatente ? d.patenti : const [],
+        foto: d.photo,
+      );
 
   // Shared helpers
   List<String> _personalInfo(_CvData d) {
@@ -951,7 +1001,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
         if (d.photo != null) pw.SizedBox(height: 12),
         pw.Center(child: pw.Text(d.nome, style: pw.TextStyle(fontSize: 26, fontWeight: pw.FontWeight.bold, color: accent, letterSpacing: 2))),
         pw.SizedBox(height: 4),
-        pw.Center(child: pw.Text('${d.telefono} • ${d.email}'.replaceAll(' • ', d.telefono.isEmpty || d.email.isEmpty ? '' : ' • '), style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700))),
+        pw.Center(child: pw.Text('${d.telefono} · ${d.email}'.replaceAll(' · ', d.telefono.isEmpty || d.email.isEmpty ? '' : ' · '), style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700))),
         if (d.indirizzo.trim().replaceAll(',', '').trim().isNotEmpty) pw.Center(child: pw.Text(d.indirizzo, style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700))),
         pw.SizedBox(height: 12),
         pw.Container(height: 2, color: accent),
@@ -981,7 +1031,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
       section('ESPERIENZE LAVORATIVE');
       for (final e in d.esperienze) {
         w.add(pw.Padding(padding: const pw.EdgeInsets.only(bottom: 8), child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-          pw.Text('${e.ruolo} — ${e.azienda}', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+          pw.Text('${e.ruolo} - ${e.azienda}', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
           if (e.dalAl.isNotEmpty) pw.Text(e.dalAl, style: pw.TextStyle(fontSize: 9, color: PdfColors.grey600, fontStyle: pw.FontStyle.italic)),
           if (e.descrizione.isNotEmpty) pw.Text(e.descrizione, style: const pw.TextStyle(fontSize: 10)),
         ])));
@@ -1059,73 +1109,8 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
       }
     }
     section('Lingue');
-    w.add(pw.Text('${d.linguaMadre} (madre) • Italiano ${d.italianoLevel}', style: const pw.TextStyle(fontSize: 10)));
-    if (d.haPatente && d.patenti.isNotEmpty) { section('Patente'); w.add(pw.Text(d.patenti.join(' • '), style: const pw.TextStyle(fontSize: 10))); }
-    return w;
-  }
-
-  // ════════════════════════════════════════════════════════════════
-  // 2. EUROPASS — Blue left vertical bar with "EUROPASS" wordmark
-  // ════════════════════════════════════════════════════════════════
-  pw.Document _pdfEuropass(_CvData d) {
-    final accent = PdfColor.fromHex('#003399');
-    final doc = pw.Document();
-    doc.addPage(pw.Page(
-      pageFormat: PdfPageFormat.a4,
-      margin: pw.EdgeInsets.zero,
-      build: (ctx) => pw.Stack(children: [
-        // Left blue bar
-        pw.Positioned(left: 0, top: 0, bottom: 0, child: pw.Container(width: 50, color: accent, child: pw.Padding(
-          padding: const pw.EdgeInsets.only(top: 30),
-          child: pw.Center(child: pw.Transform.rotate(angle: -1.5708, child: pw.Text('EUROPASS  CURRICULUM VITAE', style: pw.TextStyle(fontSize: 12, color: PdfColors.white, letterSpacing: 4, fontWeight: pw.FontWeight.bold)))),
-        ))),
-        // Content
-        pw.Positioned(left: 70, top: 36, right: 36, bottom: 36, child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-          pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-            if (d.photo != null) ...[
-              pw.Container(width: 70, height: 90, decoration: pw.BoxDecoration(border: pw.Border.all(color: accent, width: 1)), child: pw.Image(d.photo!, fit: pw.BoxFit.cover)),
-              pw.SizedBox(width: 16),
-            ],
-            pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-              pw.Text('CURRICULUM VITAE', style: pw.TextStyle(fontSize: 9, color: accent, letterSpacing: 2)),
-              pw.SizedBox(height: 2),
-              pw.Text(d.nome, style: pw.TextStyle(fontSize: 22, fontWeight: pw.FontWeight.bold, color: accent)),
-              pw.SizedBox(height: 6),
-              if (d.indirizzo.trim().replaceAll(',', '').trim().isNotEmpty) pw.Text('Indirizzo: ${d.indirizzo}', style: const pw.TextStyle(fontSize: 9)),
-              if (d.telefono.isNotEmpty) pw.Text('Telefono: ${d.telefono}', style: const pw.TextStyle(fontSize: 9)),
-              if (d.email.isNotEmpty) pw.Text('Email: ${d.email}', style: const pw.TextStyle(fontSize: 9)),
-            ])),
-          ]),
-          pw.SizedBox(height: 16),
-          pw.Container(height: 1, color: accent),
-          pw.SizedBox(height: 12),
-          ..._europassRows(d, accent),
-          pw.Spacer(),
-          _privacyFooter(),
-        ])),
-      ]),
-    ));
-    return doc;
-  }
-
-  List<pw.Widget> _europassRows(_CvData d, PdfColor accent) {
-    final w = <pw.Widget>[];
-    void row(String label, pw.Widget content) {
-      w.add(pw.Padding(padding: const pw.EdgeInsets.only(bottom: 10), child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-        pw.Container(width: 130, child: pw.Text(label, style: pw.TextStyle(fontSize: 9, color: accent, fontWeight: pw.FontWeight.bold))),
-        pw.Expanded(child: content),
-      ])));
-    }
-    row('INFORMAZIONI PERSONALI', pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: _personalInfo(d).map((l) => pw.Text(l, style: const pw.TextStyle(fontSize: 10))).toList()));
-    if (d.posizione.isNotEmpty) row('POSIZIONE DESIDERATA', pw.Text(d.posizione, style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)));
-    if (d.esperienze.isNotEmpty) row('ESPERIENZA LAVORATIVA', pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: d.esperienze.map((e) => pw.Padding(padding: const pw.EdgeInsets.only(bottom: 6), child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-      pw.Text('${e.dalAl}  ${e.ruolo}', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
-      pw.Text(e.azienda, style: const pw.TextStyle(fontSize: 9)),
-      if (e.descrizione.isNotEmpty) pw.Text(e.descrizione, style: const pw.TextStyle(fontSize: 9)),
-    ]))).toList()));
-    row('LINGUA MADRE', pw.Text(d.linguaMadre, style: const pw.TextStyle(fontSize: 10)));
-    row('ALTRA LINGUA', pw.Text('Italiano — Livello ${d.italianoLevel}', style: const pw.TextStyle(fontSize: 10)));
-    if (d.haPatente && d.patenti.isNotEmpty) row('PATENTE DI GUIDA', pw.Text(d.patenti.join(', '), style: const pw.TextStyle(fontSize: 10)));
+    w.add(pw.Text('${d.linguaMadre} (madre) · Italiano ${d.italianoLevel}', style: const pw.TextStyle(fontSize: 10)));
+    if (d.haPatente && d.patenti.isNotEmpty) { section('Patente'); w.add(pw.Text(d.patenti.join(' · '), style: const pw.TextStyle(fontSize: 10))); }
     return w;
   }
 
@@ -1204,8 +1189,8 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
               pw.SizedBox(height: 6),
               if (d.posizione.isNotEmpty) pw.Container(padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 4), color: PdfColors.white, child: pw.Text(d.posizione, style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: accent))),
               pw.SizedBox(height: 10),
-              if (d.telefono.isNotEmpty) pw.Text('☎  ${d.telefono}', style: const pw.TextStyle(fontSize: 9, color: PdfColors.white)),
-              if (d.email.isNotEmpty) pw.Text('✉  ${d.email}', style: const pw.TextStyle(fontSize: 9, color: PdfColors.white)),
+              if (d.telefono.isNotEmpty) pw.Text('Tel  ${d.telefono}', style: const pw.TextStyle(fontSize: 9, color: PdfColors.white)),
+              if (d.email.isNotEmpty) pw.Text('Email  ${d.email}', style: const pw.TextStyle(fontSize: 9, color: PdfColors.white)),
             ])),
           ])),
         ]),
@@ -1223,7 +1208,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
     void section(String title) {
       w.add(pw.SizedBox(height: 10));
       w.add(pw.Container(padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 5), color: accentSoft,
-        child: pw.Text('▶  $title', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: accent, letterSpacing: 1))));
+        child: pw.Text('»  $title', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: accent, letterSpacing: 1))));
       w.add(pw.SizedBox(height: 8));
     }
     section('CHI SONO');
@@ -1243,7 +1228,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
     }
     section('LINGUE & PATENTE');
     w.add(pw.Wrap(spacing: 8, runSpacing: 6, children: [
-      pw.Container(padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 4), decoration: pw.BoxDecoration(border: pw.Border.all(color: accent, width: 1.2), borderRadius: pw.BorderRadius.circular(20)), child: pw.Text('${d.linguaMadre} ★', style: pw.TextStyle(fontSize: 10, color: accent, fontWeight: pw.FontWeight.bold))),
+      pw.Container(padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 4), decoration: pw.BoxDecoration(border: pw.Border.all(color: accent, width: 1.2), borderRadius: pw.BorderRadius.circular(20)), child: pw.Text('${d.linguaMadre} *', style: pw.TextStyle(fontSize: 10, color: accent, fontWeight: pw.FontWeight.bold))),
       pw.Container(padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 4), decoration: pw.BoxDecoration(border: pw.Border.all(color: accent, width: 1.2), borderRadius: pw.BorderRadius.circular(20)), child: pw.Text('Italiano ${d.italianoLevel}', style: pw.TextStyle(fontSize: 10, color: accent))),
       if (d.haPatente) ...d.patenti.map((p) => pw.Container(padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 4), color: accent, child: pw.Text('Patente $p', style: const pw.TextStyle(fontSize: 10, color: PdfColors.white)))),
     ]));
@@ -1275,7 +1260,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
             pw.Text('LINGUE', style: pw.TextStyle(fontSize: 10, color: PdfColors.white, fontWeight: pw.FontWeight.bold, letterSpacing: 2)),
             pw.Container(width: 30, height: 2, color: PdfColors.white, margin: const pw.EdgeInsets.symmetric(vertical: 6)),
             pw.Text('${d.linguaMadre} (madre)', style: const pw.TextStyle(fontSize: 9, color: PdfColors.white)),
-            pw.Text('Italiano — ${d.italianoLevel}', style: const pw.TextStyle(fontSize: 9, color: PdfColors.white)),
+            pw.Text('Italiano - ${d.italianoLevel}', style: const pw.TextStyle(fontSize: 9, color: PdfColors.white)),
             if (d.haPatente && d.patenti.isNotEmpty) ...[
               pw.SizedBox(height: 20),
               pw.Text('PATENTE', style: pw.TextStyle(fontSize: 10, color: PdfColors.white, fontWeight: pw.FontWeight.bold, letterSpacing: 2)),
@@ -1358,7 +1343,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
       for (final e in d.esperienze) {
         w.add(pw.Padding(padding: const pw.EdgeInsets.only(bottom: 10), child: pw.Column(children: [
           pw.Text(e.ruolo, style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: accent, fontStyle: pw.FontStyle.italic)),
-          pw.Text('${e.azienda}${e.dalAl.isEmpty ? '' : ' — ${e.dalAl}'}', style: pw.TextStyle(fontSize: 10, color: PdfColors.grey600)),
+          pw.Text('${e.azienda}${e.dalAl.isEmpty ? '' : ' - ${e.dalAl}'}', style: pw.TextStyle(fontSize: 10, color: PdfColors.grey600)),
           if (e.descrizione.isNotEmpty) pw.Padding(padding: const pw.EdgeInsets.only(top: 3), child: pw.Text(e.descrizione, textAlign: pw.TextAlign.center, style: const pw.TextStyle(fontSize: 10))),
         ])));
       }
@@ -1393,7 +1378,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
               pw.Text(d.nome, style: pw.TextStyle(fontSize: 24, fontWeight: pw.FontWeight.bold, color: PdfColors.white)),
               if (d.posizione.isNotEmpty) pw.Text(d.posizione, style: const pw.TextStyle(fontSize: 12, color: PdfColors.white)),
               pw.SizedBox(height: 6),
-              pw.Text([if (d.telefono.isNotEmpty) d.telefono, if (d.email.isNotEmpty) d.email].join(' • '), style: const pw.TextStyle(fontSize: 9, color: PdfColors.white)),
+              pw.Text([if (d.telefono.isNotEmpty) d.telefono, if (d.email.isNotEmpty) d.email].join(' · '), style: const pw.TextStyle(fontSize: 9, color: PdfColors.white)),
             ])),
           ])),
         pw.SizedBox(height: 14),
@@ -1407,10 +1392,10 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
           ]))).toList()),
         ],
         pw.SizedBox(height: 8),
-        _coloredSection('LINGUE', c3, [pw.Text('${d.linguaMadre} (madre)  •  Italiano ${d.italianoLevel}', style: const pw.TextStyle(fontSize: 10, color: PdfColors.white))]),
+        _coloredSection('LINGUE', c3, [pw.Text('${d.linguaMadre} (madre)  ·  Italiano ${d.italianoLevel}', style: const pw.TextStyle(fontSize: 10, color: PdfColors.white))]),
         if (d.haPatente && d.patenti.isNotEmpty) ...[
           pw.SizedBox(height: 8),
-          _coloredSection('PATENTE', c4, [pw.Text(d.patenti.join('  •  '), style: pw.TextStyle(fontSize: 11, color: PdfColors.white, fontWeight: pw.FontWeight.bold))]),
+          _coloredSection('PATENTE', c4, [pw.Text(d.patenti.join('  ·  '), style: pw.TextStyle(fontSize: 11, color: PdfColors.white, fontWeight: pw.FontWeight.bold))]),
         ],
         _privacyFooter(),
       ],
@@ -1468,7 +1453,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
     void section(String title) {
       w.add(pw.SizedBox(height: 12));
       w.add(pw.Text('# $title', style: pw.TextStyle(font: monoBold, fontSize: 12, color: accent)));
-      w.add(pw.Container(margin: const pw.EdgeInsets.only(top: 4, bottom: 8), child: pw.Text('─' * 50, style: pw.TextStyle(font: mono, fontSize: 8, color: accent))));
+      w.add(pw.Container(margin: const pw.EdgeInsets.only(top: 4, bottom: 8), child: pw.Text('-' * 50, style: pw.TextStyle(font: mono, fontSize: 8, color: accent))));
     }
     section('PROFILE');
     for (final l in _personalInfo(d)) w.add(pw.Text('  $l', style: pw.TextStyle(font: mono, fontSize: 9, color: PdfColors.grey800)));

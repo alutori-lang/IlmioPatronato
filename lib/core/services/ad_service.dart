@@ -1,6 +1,9 @@
 import 'dart:io';
 import 'dart:ui';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:google_mobile_ads/google_mobile_ads.dart';
+import 'ad_retry.dart';
+import 'ads_consent.dart';
 import 'premium_service.dart';
 
 class AdService {
@@ -11,9 +14,9 @@ class AdService {
   // ── Android Ad Unit IDs ──
   // Units on the Play-linked app "Bonus Italia: ISEE NASpI 730" (~2212115423).
   static const String _androidBannerId =
-      'ca-app-pub-9396424020196768/7321232293';
+      'ca-app-pub-9396424020196768/1518511390';
   static const String _androidInterstitialId =
-      'ca-app-pub-9396424020196768/6651513413';
+      'ca-app-pub-9396424020196768/4931529830';
 
   // ── iOS Ad Unit IDs ──
   // App ID iOS: ca-app-pub-9396424020196768~7863269060 (in Info.plist)
@@ -38,17 +41,29 @@ class AdService {
   static String get rewardedAdUnitId =>
       Platform.isAndroid ? _androidRewardedId : _iosRewardedId;
 
-  // ── App Open Ad Unit IDs ── DISABLED
-  // App-open ads are intentionally OFF: no real AdMob units were created for
-  // them, so no test IDs ship to production. To re-enable later, create one
-  // "App Open" unit per platform in AdMob and paste the real IDs below.
-  static const String _androidAppOpenId = '';
-  static const String _iosAppOpenId = '';
+  // ── App Open Ad Unit IDs ── (created 2026-12-07 on the store-linked apps)
+  static const String _androidAppOpenId =
+      'ca-app-pub-9396424020196768/8902177395'; // app_open_android
+  static const String _iosAppOpenId =
+      'ca-app-pub-9396424020196768/2688509872'; // app_open_ios
 
   static String get appOpenAdUnitId =>
       Platform.isAndroid ? _androidAppOpenId : _iosAppOpenId;
 
   InterstitialAd? _interstitialAd;
+  bool _interstitialLoading = false;
+  final AdRetryBackoff _interstitialRetry = AdRetryBackoff();
+  final AdRetryBackoff _rewardedRetry = AdRetryBackoff();
+
+  /// Minimum time between two interstitials: the app has many
+  /// tap-to-interstitial triggers, this keeps them from stacking up.
+  static const Duration minInterstitialGap = Duration(seconds: 60);
+  DateTime? _lastInterstitialAt;
+
+  /// > 0 while a share sheet (PDF) is open: no interstitial on top of it.
+  int _shareSheetsOpen = 0;
+  DateTime? _shareSheetClosedAt;
+
   int _navigationCount = 0;
   static const int _interstitialInterval = 3;
   // Per-route counters: tap n°1 niente ad, tap n°2 ad, n°3 niente, n°4 ad...
@@ -59,23 +74,26 @@ class AdService {
   // (and so closing an interstitial doesn't re-trigger app-open on resume).
   bool _isShowingFullScreenAd = false;
 
-  Future<void> initialize() async {
+  /// Starts the Google UMP consent flow (GDPR) in the background; the Mobile
+  /// Ads SDK is initialised only after it, and only when consent allows ads
+  /// ([AdsConsent.whenReady]). Never awaited by the UI. Call after runApp.
+  void start() {
     // No App Tracking Transparency: the app declares "no tracking" in the
     // App Privacy section on App Store Connect, so the ATT prompt is not
     // required and was removed entirely (Apple flagged a previous build
     // for declaring tracking + missing the prompt — guideline 2.1).
     // AdMob on iOS 14.5+ automatically falls back to non-personalized
     // ads when ATT has not been granted, which matches the privacy
-    // declaration.
-    await MobileAds.instance.initialize();
-    _loadInterstitialAd();
-    _loadRewardedAd();
-    // App-open intentionally DORMANT for this app (utility app with a
-    // sensitive audience — an ad on every return hurts retention/ratings).
-    // To re-enable: uncomment below AND restore the lifecycle hook in
-    // app.dart's _MainShellState (WidgetsBindingObserver →
-    // showAppOpenIfAvailable on resume).
-    // _loadAppOpenAd();
+    // declaration. So: consent -> MobileAds.initialize -> first loads.
+    AdsConsent.start(
+      afterInit: () async {
+        _loadInterstitialAd();
+        _loadRewardedAd();
+      },
+    );
+    // App-open: shown on launch (after the first session) and on return
+    // from background, with a frequency cap. See showAppOpenOnLaunch.
+    AdsConsent.whenReady.then((_) => _loadAppOpenAd());
   }
 
   // ── Banner ──
@@ -86,7 +104,9 @@ class AdService {
   Future<BannerAd?> createAdaptiveBannerAd({
     required int widthDp,
     VoidCallback? onLoaded,
+    VoidCallback? onFailed,
   }) async {
+    if (!AdsConsent.isReady) return null; // never before consent + init
     if (PremiumService().isPremium) return null; // premium = no banner
     final AdSize? size =
         await AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(widthDp);
@@ -99,13 +119,16 @@ class AdService {
         onAdLoaded: (ad) => onLoaded?.call(),
         onAdFailedToLoad: (ad, error) {
           ad.dispose();
+          onFailed?.call();
         },
       ),
     );
   }
 
-  // Kept for any caller still on the fixed-size banner.
-  BannerAd createBannerAd({VoidCallback? onLoaded}) {
+  // Kept for any caller still on the fixed-size banner. Returns null until
+  // the consent gate is ready.
+  BannerAd? createBannerAd({VoidCallback? onLoaded}) {
+    if (!AdsConsent.isReady) return null;
     return BannerAd(
       adUnitId: bannerAdUnitId,
       size: AdSize.banner,
@@ -121,11 +144,16 @@ class AdService {
 
   // ── Interstitial (smart: ogni 3 navigazioni) ──
   void _loadInterstitialAd() {
+    if (!AdsConsent.isReady) return; // loaded by the gate's afterInit
+    if (_interstitialAd != null || _interstitialLoading) return;
+    _interstitialLoading = true;
     InterstitialAd.load(
       adUnitId: interstitialAdUnitId,
       request: const AdRequest(),
       adLoadCallback: InterstitialAdLoadCallback(
         onAdLoaded: (ad) {
+          _interstitialLoading = false;
+          _interstitialRetry.reset();
           _interstitialAd = ad;
           ad.fullScreenContentCallback = FullScreenContentCallback(
             onAdDismissedFullScreenContent: (ad) {
@@ -141,7 +169,10 @@ class AdService {
           );
         },
         onAdFailedToLoad: (error) {
+          _interstitialLoading = false;
           _interstitialAd = null;
+          // 30 s, 60 s, 2 min, then every 4 min.
+          _interstitialRetry.schedule(_loadInterstitialAd);
         },
       ),
     );
@@ -158,8 +189,46 @@ class AdService {
     }
   }
 
+  /// False while a share sheet is open (or just closed) and during the
+  /// [minInterstitialGap] after the previous interstitial.
+  bool get canShowInterstitialNow => _interstitialAllowedAt(DateTime.now());
+
+  bool _interstitialAllowedAt(DateTime now) {
+    if (_shareSheetsOpen > 0) return false;
+    final closed = _shareSheetClosedAt;
+    if (closed != null && now.difference(closed) < const Duration(seconds: 3)) {
+      return false;
+    }
+    final last = _lastInterstitialAt;
+    return last == null || now.difference(last) >= minInterstitialGap;
+  }
+
+  @visibleForTesting
+  bool debugInterstitialAllowedAt(DateTime now) => _interstitialAllowedAt(now);
+
+  @visibleForTesting
+  void debugSetLastInterstitialAt(DateTime? at) => _lastInterstitialAt = at;
+
+  @visibleForTesting
+  bool get debugShareSheetOpen => _shareSheetsOpen > 0;
+
+  /// Runs [openSheet] (e.g. Printing.sharePdf) with interstitials blocked
+  /// while it is open, so an ad never appears at the same moment as the
+  /// share sheet.
+  Future<T> withShareSheet<T>(Future<T> Function() openSheet) async {
+    _shareSheetsOpen++;
+    try {
+      return await openSheet();
+    } finally {
+      _shareSheetsOpen--;
+      _shareSheetClosedAt = DateTime.now();
+    }
+  }
+
   void showInterstitial() {
+    if (!canShowInterstitialNow) return;
     if (_interstitialAd != null) {
+      _lastInterstitialAt = DateTime.now();
       _isShowingFullScreenAd = true;
       _interstitialAd!.show();
       _interstitialAd = null;
@@ -195,6 +264,11 @@ class AdService {
       navigate();
       return;
     }
+    if (!canShowInterstitialNow) {
+      // < 60 s from the previous interstitial (or a share sheet is open).
+      navigate();
+      return;
+    }
     final ad = _interstitialAd;
     if (ad == null) {
       // Ad non pronto: navighi subito e provo a precaricarlo per la prossima volta.
@@ -203,6 +277,7 @@ class AdService {
       return;
     }
     _interstitialAd = null;
+    _lastInterstitialAt = DateTime.now();
     ad.fullScreenContentCallback = FullScreenContentCallback(
       onAdDismissedFullScreenContent: (a) {
         _isShowingFullScreenAd = false;
@@ -232,6 +307,7 @@ class AdService {
   bool _rewardedLoading = false;
 
   void _loadRewardedAd() {
+    if (!AdsConsent.isReady) return; // loaded by the gate's afterInit
     if (_rewardedAd != null || _rewardedLoading) return;
     _rewardedLoading = true;
     RewardedAd.load(
@@ -241,10 +317,12 @@ class AdService {
         onAdLoaded: (ad) {
           _rewardedAd = ad;
           _rewardedLoading = false;
+          _rewardedRetry.reset();
         },
         onAdFailedToLoad: (error) {
           _rewardedAd = null;
           _rewardedLoading = false;
+          _rewardedRetry.schedule(_loadRewardedAd);
         },
       ),
     );
@@ -349,6 +427,7 @@ class AdService {
 
   void _loadAppOpenAd() {
     if (appOpenAdUnitId.isEmpty) return; // app-open ads disabled
+    if (!AdsConsent.isReady) return; // never before consent + init
     if (_appOpenAd != null || _appOpenLoading) return;
     _appOpenLoading = true;
     AppOpenAd.load(
@@ -379,6 +458,11 @@ class AdService {
   /// because the lifecycle hook only fires this on resume-from-background.
   void showAppOpenIfAvailable() {
     if (appOpenAdUnitId.isEmpty) return; // app-open ads disabled
+    if (PremiumService().isPremium) return; // premium = no ads
+    final last = _lastAppOpenAt;
+    if (last != null && DateTime.now().difference(last) < minAppOpenGap) {
+      return; // frequency cap
+    }
     if (_isShowingFullScreenAd) return; // don't stack on interstitial/rewarded
     if (!_isAppOpenAvailable) {
       _loadAppOpenAd(); // not ready → fetch for next time
@@ -387,7 +471,10 @@ class AdService {
     final ad = _appOpenAd!;
     _appOpenAd = null;
     ad.fullScreenContentCallback = FullScreenContentCallback(
-      onAdShowedFullScreenContent: (a) => _isShowingFullScreenAd = true,
+      onAdShowedFullScreenContent: (a) {
+        _isShowingFullScreenAd = true;
+        _lastAppOpenAt = DateTime.now();
+      },
       onAdDismissedFullScreenContent: (a) {
         _isShowingFullScreenAd = false;
         a.dispose();
@@ -400,5 +487,53 @@ class AdService {
       },
     );
     ad.show();
+  }
+
+  // ── App-open: launch + resume rules ──
+  /// At most one app-open ad in this window (launch or resume).
+  static const Duration minAppOpenGap = Duration(minutes: 4);
+  /// Only a return after at least this long in background counts as a new
+  /// visit (short trips to the camera, file picker or share sheet don't).
+  static const Duration minBackgroundForAppOpen = Duration(seconds: 30);
+  DateTime? _lastAppOpenAt;
+  DateTime? _backgroundedAt;
+  bool _launchAdTried = false;
+
+  /// Cold start: shows the app-open ad once the home screen is up, but never
+  /// in the very first session (onboarding) and only if an ad arrives within
+  /// [maxWait] — a late ad would interrupt the user mid-use.
+  Future<void> showAppOpenOnLaunch({
+    required bool firstSession,
+    Duration maxWait = const Duration(seconds: 4),
+  }) async {
+    if (_launchAdTried) return;
+    _launchAdTried = true;
+    if (firstSession || appOpenAdUnitId.isEmpty) return;
+    if (PremiumService().isPremium) return;
+    final deadline = DateTime.now().add(maxWait);
+    while (DateTime.now().isBefore(deadline)) {
+      if (_isAppOpenAvailable) {
+        showAppOpenIfAvailable();
+        return;
+      }
+      if (AdsConsent.isReady) _loadAppOpenAd();
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+  }
+
+  /// Lifecycle hook: call with the app's state changes.
+  void onAppLifecycle(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      if (!_isShowingFullScreenAd) _backgroundedAt = DateTime.now();
+    } else if (state == AppLifecycleState.resumed) {
+      final away = _backgroundedAt;
+      _backgroundedAt = null;
+      if (away == null || _isShowingFullScreenAd || _shareSheetsOpen > 0) {
+        return;
+      }
+      if (DateTime.now().difference(away) >= minBackgroundForAppOpen) {
+        showAppOpenIfAvailable();
+      }
+    }
   }
 }

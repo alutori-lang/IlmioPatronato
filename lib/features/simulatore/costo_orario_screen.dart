@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'calcoli_2026.dart';
 import 'package:intl/intl.dart';
 import '../../config/constants.dart';
 import '../../core/widgets/disclaimer_widget.dart';
@@ -125,13 +126,8 @@ class _CostoOrarioScreenState extends State<CostoOrarioScreen>
     // TFR = RAL / 13.5
     _tfr = ral / 13.5;
 
-    // Mensilita aggiuntive: la RAL gia include 13esima.
-    // Se 14 mensilita, aggiungere 1/14 della RAL come costo aggiuntivo
-    if (_mensilita == 14) {
-      _mensilAgg = ral / 14.0;
-    } else {
-      _mensilAgg = 0;
-    }
+    // La RAL comprende gia' tutte le mensilita' (13a e 14a): niente extra.
+    _mensilAgg = 0;
 
     // Maggiorazione per tempo determinato (+1.4% contributo addizionale NASpI)
     double maggiorazioneDet = 0;

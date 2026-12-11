@@ -1,3 +1,4 @@
+import 'calcoli_2026.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
@@ -82,11 +83,7 @@ class _ImuScreenState extends State<ImuScreen> with SingleTickerProviderStateMix
     super.dispose();
   }
 
-  double _pAi(dynamic v) {
-    if (v == null) return 0;
-    final s = v.toString().replaceAll('€', '').replaceAll(' ', '').replaceAll('.', '').replaceAll(',', '.');
-    return double.tryParse(s) ?? 0;
-  }
+  double _pAi(dynamic v) => importoDaAi(v);
 
   Future<void> _pickPdf() async {
     final file = await pickPdfFile();

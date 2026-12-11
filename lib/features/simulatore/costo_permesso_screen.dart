@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'calcoli_2026.dart';
 import '../../config/constants.dart';
 import '../../core/widgets/disclaimer_widget.dart';
 
@@ -31,6 +32,7 @@ class _CostoPermessoScreenState extends State<CostoPermessoScreen>
 
   // Real 2024-2026 costs
   static const double _costoKit = 30.46;
+  static const double _costoPoste = 30.00;
   static const double _costoMarca = 16.00;
   static const double _costoFoto = 8.00;
   static const double _costoConversione = 30.00;
@@ -96,7 +98,7 @@ class _CostoPermessoScreenState extends State<CostoPermessoScreen>
 
     final contributo = _calcolaContributoElettronico();
     final conversione = _motivo == 'conversione' ? _costoConversione : 0.0;
-    final totale = _costoKit + _costoMarca + contributo + _costoFoto + conversione;
+    final totale = _costoKit + _costoPoste + _costoMarca + contributo + _costoFoto + conversione;
 
     setState(() {
       _showResult = true;
@@ -459,7 +461,8 @@ class _CostoPermessoScreenState extends State<CostoPermessoScreen>
                 padding: const EdgeInsets.all(18),
                 child: Column(
                   children: [
-                    _buildReceiptRow('Kit Postale', _kitPostale),
+                    _buildReceiptRow('Permesso elettronico', _kitPostale),
+                    _buildReceiptRow('Spedizione alle Poste', _costoPoste),
                     const SizedBox(height: 10),
                     _buildReceiptRow('Marca da bollo', _marcaDaBollo),
                     const SizedBox(height: 10),

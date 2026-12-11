@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'calcoli_2026.dart';
 import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../config/constants.dart';
@@ -81,40 +82,14 @@ class _IseeScreenState extends State<IseeScreen> with SingleTickerProviderStateM
     final mutuo = _parseNum(_mutuoController.text);
 
     // ── Scala di equivalenza ──
-    double scala;
-    switch (_componenti) {
-      case 1:
-        scala = 1.00;
-        break;
-      case 2:
-        scala = 1.57;
-        break;
-      case 3:
-        scala = 2.04;
-        break;
-      case 4:
-        scala = 2.46;
-        break;
-      case 5:
-        scala = 2.85;
-        break;
-      default:
-        scala = 2.85 + (_componenti - 5) * 0.35;
-    }
-
-    // Maggiorazioni
-    if (_genitoreSolo && _figliMinorenni > 0) {
-      scala += 0.35;
-    }
-    if (_componenteDisabile) {
-      scala += 0.50;
-    }
-    if (_componenti >= 4 && _figliMinorenni >= 3) {
-      scala += 0.20;
-    }
-    if (_entrambiLavorano && _figliMinorenni > 0 && _figliSotto3 > 0) {
-      scala += 0.35;
-    }
+    final scala = scalaIsee(
+      componenti: _componenti,
+      figliMinorenni: _figliMinorenni,
+      figliSotto3: _figliSotto3,
+      genitoreSolo: _genitoreSolo,
+      disabile: _componenteDisabile,
+      entrambiLavorano: _entrambiLavorano,
+    );
 
     // ── Patrimonio mobiliare netto ──
     // Franchigia: €6,000 base + €2,000 per ogni componente dopo il primo (max €10,000)
@@ -133,11 +108,7 @@ class _IseeScreenState extends State<IseeScreen> with SingleTickerProviderStateM
       immNetto = (immNetto - mutuo).clamp(0, double.infinity);
     }
     if (_abitazionePrincipale) {
-      // Detrazione abitazione principale: €52,500 + €2,500 per componente (max 2 incrementi)
-      double detrazioneAbitazione = 52500.0;
-      final incrementi = (_componenti - 1).clamp(0, 2);
-      detrazioneAbitazione += incrementi * 2500.0;
-      immNetto = (immNetto - detrazioneAbitazione).clamp(0, double.infinity);
+      immNetto = casaAbitazioneIsee(immNetto, _figliMinorenni);
     }
     _patImmNetto = immNetto;
 
@@ -157,11 +128,7 @@ class _IseeScreenState extends State<IseeScreen> with SingleTickerProviderStateM
     return double.tryParse(s.replaceAll('.', '').replaceAll(',', '.')) ?? 0;
   }
 
-  double _parseAiNum(dynamic v) {
-    if (v == null) return 0;
-    final s = v.toString().replaceAll('€', '').replaceAll(' ', '').replaceAll('.', '').replaceAll(',', '.');
-    return double.tryParse(s) ?? 0;
-  }
+  double _parseAiNum(dynamic v) => importoDaAi(v);
 
   int _parseAiInt(dynamic v) {
     if (v == null) return 1;
@@ -169,8 +136,9 @@ class _IseeScreenState extends State<IseeScreen> with SingleTickerProviderStateM
     return int.tryParse(s) ?? 1;
   }
 
-  Future<void> _pickAndAnalyzeIsee(ImageSource source) async {
-    final file = await pickImage(source);
+  Future<void> _pickAndAnalyzeIsee(ImageSource? source) async {
+    // source nullo = file PDF
+    final file = source == null ? await pickPdfFile() : await pickImage(source);
     if (file == null) return;
 
     setState(() { _isAnalyzingDoc = true; _aiError = null; });
@@ -219,7 +187,7 @@ Importi come numeri senza simbolo €. Se un campo non è leggibile, metti null.
 
   // ── Fascia colore in base all'ISEE ──
   Color _fasciColor() {
-    if (_iseeValue <= 9360) return const Color(0xFF4CAF50);
+    if (_iseeValue <= 10140) return const Color(0xFF4CAF50);
     if (_iseeValue <= 15000) return const Color(0xFF2196F3);
     if (_iseeValue <= 25000) return const Color(0xFFFFC107);
     if (_iseeValue <= 40000) return const Color(0xFFFF9800);
@@ -227,7 +195,7 @@ Importi come numeri senza simbolo €. Se un campo non è leggibile, metti null.
   }
 
   String _fasciLabel() {
-    if (_iseeValue <= 9360) return 'FASCIA BASSA - Accesso ADI, bonus, esenzioni';
+    if (_iseeValue <= 10140) return 'FASCIA BASSA - Accesso ADI, bonus, esenzioni';
     if (_iseeValue <= 15000) return 'FASCIA MEDIO-BASSA - Agevolazioni tariffe, bonus';
     if (_iseeValue <= 25000) return 'FASCIA MEDIA - Alcune agevolazioni';
     if (_iseeValue <= 40000) return 'FASCIA MEDIO-ALTA - Poche agevolazioni';
@@ -356,6 +324,13 @@ Importi come numeri senza simbolo €. Se un campo non è leggibile, metti null.
                     subtitle: const Text('Scegli dalla galleria foto', style: TextStyle(fontSize: 12)),
                     onTap: () { Navigator.pop(context); _pickAndAnalyzeIsee(ImageSource.gallery); },
                   ),
+                  ListTile(
+                    leading: Container(width: 44, height: 44, decoration: BoxDecoration(color: AppColors.primary.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
+                      child: const Icon(Icons.picture_as_pdf, color: AppColors.primary)),
+                    title: const Text('File PDF', style: TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: const Text('L\'attestazione scaricata da INPS o CAF', style: TextStyle(fontSize: 12)),
+                    onTap: () { Navigator.pop(context); _pickAndAnalyzeIsee(null); },
+                  ),
                 ]),
               )),
             );
@@ -377,7 +352,7 @@ Importi come numeri senza simbolo €. Se un campo non è leggibile, metti null.
                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.primary),
                 ),
                 Text(
-                  _isAnalyzingDoc ? 'Claude sta leggendo il documento' : 'Foto o immagine → auto-compila i campi',
+                  _isAnalyzingDoc ? 'Claude sta leggendo il documento' : 'Foto o PDF → auto-compila i campi',
                   style: const TextStyle(fontSize: 11, color: AppColors.textLight),
                 ),
               ])),
@@ -618,8 +593,8 @@ Importi come numeri senza simbolo €. Se un campo non è leggibile, metti null.
   // ── Agevolazioni possibili ──
   Widget _buildAgevolazioniCard() {
     final agevolazioni = <_Agevolazione>[
-      _Agevolazione('ADI - Assegno di Inclusione', 9360, Icons.account_balance_wallet),
-      _Agevolazione('Assegno Unico (importo max)', 17090.61, Icons.child_care),
+      _Agevolazione('ADI - Assegno di Inclusione', 10140, Icons.account_balance_wallet),
+      _Agevolazione('Assegno Unico (importo max)', 17468.51, Icons.child_care),
       _Agevolazione('Bonus Asilo Nido', 25000, Icons.school),
       _Agevolazione('Esenzione ticket sanitario', 8263.31, Icons.local_hospital),
       _Agevolazione('Bonus Sociale Luce/Gas', 9530, Icons.bolt),

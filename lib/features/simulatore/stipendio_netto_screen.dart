@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'calcoli_2026.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
@@ -46,6 +47,7 @@ class _StipendioNettoScreenState extends State<StipendioNettoScreen>
   double _imponibileIrpef = 0;
   double _irpefLorda = 0;
   double _detrazioniLavoro = 0;
+  double _bonusBusta = 0;
   double _irpefNetta = 0;
   double _addizionaleRegionale = 0;
   double _addizionaleComunale = 0;
@@ -290,20 +292,16 @@ IMPORTANTE:
         _aliquotaInps = 11.24;
         break;
       default:
-        if (_ral <= 25000) {
-          _aliquotaInps = 2.19;
-        } else if (_ral <= 35000) {
-          _aliquotaInps = 3.19;
-        } else {
-          _aliquotaInps = 9.19;
-        }
+        _aliquotaInps = 9.19;
     }
-    _contributiInps = _ral * (_aliquotaInps / 100);
+    _contributiInps = _tipoContratto == 'apprendista' || _tipoContratto == 'cococo'
+        ? _ral * (_aliquotaInps / 100)
+        : contributiInpsDipendente(_ral);
 
     // 2. Imponibile IRPEF
     _imponibileIrpef = (_ral - _contributiInps).clamp(0.0, double.infinity);
 
-    // 3. IRPEF Lorda (scaglioni 2025)
+    // 3. IRPEF Lorda (scaglioni 2026)
     _scaglioni = [];
     double imposta = 0;
     double residuo = _imponibileIrpef;
@@ -317,10 +315,10 @@ IMPORTANTE:
     }
     if (residuo > 0) {
       final double base2 = residuo.clamp(0.0, 22000.0).toDouble();
-      final tax2 = base2 * 0.35;
+      final tax2 = base2 * 0.33;
       imposta += tax2;
       residuo -= base2;
-      _scaglioni.add(_ScaglioneDetail('\u20AC28.001 - \u20AC50.000', '35%', base2, tax2));
+      _scaglioni.add(_ScaglioneDetail('\u20AC28.001 - \u20AC50.000', '33%', base2, tax2));
     }
     if (residuo > 0) {
       final tax3 = residuo * 0.43;
@@ -331,7 +329,13 @@ IMPORTANTE:
     _irpefLorda = imposta;
 
     // 4. Detrazioni lavoro dipendente
-    _detrazioniLavoro = _detrazioneLavoroDipendente(_imponibileIrpef);
+    // I bonus del cuneo fiscale spettano al lavoro dipendente, non ai co.co.co.
+    final dipendente = _tipoContratto != 'cococo';
+    _detrazioniLavoro = detrazioneLavoro(_imponibileIrpef) +
+        (dipendente ? ulterioreDetrazioneCuneo(_imponibileIrpef) : 0);
+    _bonusBusta = dipendente
+        ? sommaEsenteCuneo(_imponibileIrpef) + trattamentoIntegrativo(_imponibileIrpef)
+        : 0;
 
     // 5. IRPEF Netta
     _irpefNetta = (_irpefLorda - _detrazioniLavoro).clamp(0.0, double.infinity);
@@ -343,7 +347,7 @@ IMPORTANTE:
     _addizionaleComunale = _imponibileIrpef * 0.008;
 
     // 8. Netto annuo
-    _nettoAnnuo = _ral - _contributiInps - _irpefNetta - _addizionaleRegionale - _addizionaleComunale;
+    _nettoAnnuo = _ral - _contributiInps - _irpefNetta - _addizionaleRegionale - _addizionaleComunale + _bonusBusta;
     _nettoAnnuo = _nettoAnnuo.clamp(0.0, double.infinity);
 
     // 9. Netto mensile
@@ -356,17 +360,6 @@ IMPORTANTE:
       _needRegione = false;
     });
     _animController.forward(from: 0);
-  }
-
-  double _detrazioneLavoroDipendente(double reddito) {
-    if (reddito <= 15000) {
-      return 1955.0;
-    } else if (reddito <= 28000) {
-      return 1910.0 + 1190.0 * ((28000 - reddito) / 13000);
-    } else if (reddito <= 50000) {
-      return 1910.0 * ((50000 - reddito) / 22000);
-    }
-    return 0;
   }
 
   double _calcolaAddizionaleRegionale(double imponibile, String regione) {
@@ -412,6 +405,7 @@ IMPORTANTE:
             _pdfRow('IRPEF netta', '\u20AC ${_fmt.format(_irpefNetta)}'),
             _pdfRow('Addizionale regionale', '- \u20AC ${_fmt.format(_addizionaleRegionale)}'),
             _pdfRow('Addizionale comunale', '- \u20AC ${_fmt.format(_addizionaleComunale)}'),
+            if (_bonusBusta > 0) _pdfRow('Bonus in busta paga', '+ \u20AC ${_fmt.format(_bonusBusta)}'),
             pw.SizedBox(height: 12),
             pw.Divider(),
             pw.SizedBox(height: 8),
@@ -690,6 +684,8 @@ IMPORTANTE:
           _simpleRow(Icons.euro, 'Stipendio Lordo', '\u20AC ${_fmt.format(lordo)}', '/mese', const Color(0xFF1565C0)),
           _simpleRow(Icons.account_balance, 'INPS (contributi)', '- \u20AC ${_fmt.format(inps)}', '/mese', const Color(0xFFFF8F00)),
           _simpleRow(Icons.receipt_long, 'IRPEF (tasse)', '- \u20AC ${_fmt.format(irpef)}', '/mese', const Color(0xFFE53935)),
+          if (!useBp && _bonusBusta > 0)
+            _simpleRow(Icons.add_circle_outline, 'Bonus in busta', '+ € ${_fmt.format(_bonusBusta / 13)}', '/mese', const Color(0xFF2E7D32)),
           _simpleRow(Icons.savings, 'Netto Annuo', '\u20AC ${_fmt.format(nettoAnnuo)}', '/anno', const Color(0xFF2E7D32)),
           _simpleRow(Icons.beach_access, 'Ferie', '~${ferieMese.toStringAsFixed(1)} giorni', '/mese', const Color(0xFF7B1FA2)),
           _simpleRow(Icons.card_giftcard, 'Tredicesima', '\u20AC ${_fmt.format(netto)}', 'a dicembre', const Color(0xFF00838F)),
@@ -952,7 +948,7 @@ IMPORTANTE:
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Scaglioni IRPEF 2025', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textDark)),
+            const Text('Scaglioni IRPEF 2026', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textDark)),
             const SizedBox(height: 14),
             ..._scaglioni.map((s) => Padding(
               padding: const EdgeInsets.only(bottom: 10),
@@ -1023,6 +1019,7 @@ IMPORTANTE:
             const Divider(height: 16),
             _row('6. Addizionale regionale ($_regione)', '- \u20AC ${_fmt.format(_addizionaleRegionale)}'),
             _row('7. Addizionale comunale (0,8%)', '- \u20AC ${_fmt.format(_addizionaleComunale)}'),
+            if (_bonusBusta > 0) _row('8. Bonus in busta paga', '+ \u20AC ${_fmt.format(_bonusBusta)}', color: const Color(0xFF4CAF50)),
             const Divider(height: 16),
             _row('NETTO ANNUO', '\u20AC ${_fmt.format(_nettoAnnuo)}', bold: true, color: const Color(0xFF2E7D32)),
           ],

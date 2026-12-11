@@ -9,6 +9,8 @@ import 'core/services/profilo_utente_service.dart';
 import 'core/services/scanner_service.dart';
 import 'core/services/pratica_service.dart';
 import 'core/services/notification_service.dart';
+import 'core/services/ad_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'core/localization/app_strings.dart';
 import 'features/home/home_screen.dart';
 import 'features/agevolazioni/agevolazioni_screen.dart';
@@ -136,7 +138,7 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<MainShell> {
+class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   // TEMP_SCREENSHOTS: change initial tab via --dart-define=INITIAL_TAB=N
   int _currentIndex = const int.fromEnvironment('INITIAL_TAB', defaultValue: 0);
   DateTime? _lastBackPress;
@@ -144,10 +146,31 @@ class _MainShellState extends State<MainShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // Richiedi permesso notifiche dopo il primo frame (non bloccante).
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await NotificationService.instance.requestPermission();
     });
+    _launchAppOpen();
+  }
+
+  /// App-open ad at launch, skipped in the very first session.
+  Future<void> _launchAppOpen() async {
+    final prefs = await SharedPreferences.getInstance();
+    final launches = prefs.getInt('app_launch_count') ?? 0;
+    await prefs.setInt('app_launch_count', launches + 1);
+    await AdService().showAppOpenOnLaunch(firstSession: launches == 0);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    AdService().onAppLifecycle(state);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   void _navigateTo(int index) {
