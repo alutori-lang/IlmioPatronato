@@ -91,6 +91,9 @@ double naspiImporto(double retribuzioneMensile) {
   return min(importo, naspiMassimale);
 }
 
+/// Il mese da cui parte la riduzione.
+int naspiMeseCalo(bool over55) => over55 ? 8 : 6;
+
 class MeseNaspi {
   final int mese;
   final double importo;
@@ -101,8 +104,11 @@ class MeseNaspi {
 }
 
 /// Durata = metà delle settimane di contributi (massimo 24 mesi).
-/// Dal 6° mese l'importo cala del 3% sul mese precedente.
-List<MeseNaspi> naspiPiano(double retribuzioneMensile, int settimane) {
+/// Dal 6° mese (8° per chi ha almeno 55 anni) l'importo cala del 3% sul
+/// mese precedente.
+List<MeseNaspi> naspiPiano(double retribuzioneMensile, int settimane,
+    {bool over55 = false}) {
+  final inizioCalo = naspiMeseCalo(over55);
   final iniziale = naspiImporto(retribuzioneMensile);
   final mesiEsatti = min((settimane ~/ 2) / _settimanePerMese, 24.0);
   final interi = mesiEsatti.floor();
@@ -113,7 +119,7 @@ List<MeseNaspi> naspiPiano(double retribuzioneMensile, int settimane) {
   var corrente = iniziale;
   final piano = <MeseNaspi>[];
   for (var m = 1; m <= totaleMesi; m++) {
-    if (m >= 6) corrente *= 0.97;
+    if (m >= inizioCalo) corrente *= 0.97;
     final quota = m > interi ? frazione : 1.0;
     final riduzione = iniziale > 0 ? (1 - corrente / iniziale) * 100 : 0.0;
     piano.add(MeseNaspi(m, corrente * quota, riduzione));

@@ -24,6 +24,7 @@ class _NaspiScreenState extends State<NaspiScreen>
   // Dati estratti dall'AI
   double _retribuzioneLorda = 0;
   int _settimaneContributi = 0;
+  bool _over55 = false;
   String _azienda = '';
   String _dipendente = '';
   String _tipoContratto = '';
@@ -251,9 +252,9 @@ FORMATO NUMERI (IMPORTANTISSIMO):
     }
   }
 
-  void _calcola() {
+  void _calcola({bool anima = true}) {
     final importo = naspiImporto(_retribuzioneLorda);
-    final tabella = naspiPiano(_retribuzioneLorda, _settimaneContributi)
+    final tabella = naspiPiano(_retribuzioneLorda, _settimaneContributi, over55: _over55)
         .map((m) => _MeseNaspi(mese: m.mese, importo: m.importo, riduzione: m.riduzione))
         .toList();
     final durataMesi = tabella.length;
@@ -266,7 +267,34 @@ FORMATO NUMERI (IMPORTANTISSIMO):
       _totaleStimato = totale;
       _tabellaMesi = tabella;
     });
-    _animController.forward(from: 0);
+    if (anima) _animController.forward(from: 0);
+  }
+
+  Future<void> _modificaSettimane() async {
+    var testo = '$_settimaneContributi';
+    final nuovo = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Settimane di contributi', style: TextStyle(fontSize: 17)),
+        content: TextFormField(
+          initialValue: testo,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          onChanged: (v) => testo = v,
+          decoration: const InputDecoration(
+            helperText: 'Ultimi 4 anni: da 13 a 208.\nLe trovi nell\'estratto conto INPS.',
+            helperMaxLines: 3,
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annulla')),
+          TextButton(onPressed: () => Navigator.pop(ctx, int.tryParse(testo.trim())), child: const Text('OK')),
+        ],
+      ),
+    );
+    if (nuovo == null || !mounted) return;
+    _settimaneContributi = nuovo.clamp(13, 208);
+    _calcola(anima: false);
   }
 
   Future<void> _generaPdf() async {
@@ -292,7 +320,7 @@ FORMATO NUMERI (IMPORTANTISSIMO):
             pw.Divider(),
             pw.SizedBox(height: 12),
             _pdfRow('Importo mensile iniziale', '\u20AC ${_importoMensile.toStringAsFixed(2)}'),
-            _pdfRow('Decalage', 'Dal 6 mese: -3% al mese'),
+            _pdfRow('Decalage', 'Dal ${naspiMeseCalo(_over55)} mese: -3% al mese'),
             _pdfRow('TOTALE STIMATO', '\u20AC ${_totaleStimato.toStringAsFixed(2)}'),
             pw.SizedBox(height: 20),
             pw.Text('Generato da Il Mio Patronato', style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey)),
@@ -339,6 +367,7 @@ FORMATO NUMERI (IMPORTANTISSIMO):
             SliverToBoxAdapter(child: _buildHint()),
           if (_showResult) ...[
             SliverToBoxAdapter(child: _buildResultCard()),
+            SliverToBoxAdapter(child: _buildCorreggiCard()),
             SliverToBoxAdapter(child: _buildDettaglioCard()),
             SliverToBoxAdapter(child: _buildDecalageCard()),
             SliverToBoxAdapter(child: _buildInfoCard()),
@@ -451,6 +480,40 @@ FORMATO NUMERI (IMPORTANTISSIMO):
     );
   }
 
+  Widget _buildCorreggiCard() {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 6),
+      decoration: _cardDeco(),
+      child: Material(
+        color: Colors.transparent,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Controlla i tuoi dati', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textDark)),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('Settimane di contributi: $_settimaneContributi', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textDark)),
+              subtitle: const Text('Sono stimate dal documento. Tocca per correggerle.', style: TextStyle(fontSize: 11, color: AppColors.textLight)),
+              trailing: const Icon(Icons.edit, color: AppColors.primary, size: 20),
+              onTap: _modificaSettimane,
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Ho 55 anni o pi\u00F9', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textDark)),
+              subtitle: const Text('La riduzione parte dall\'8\u00B0 mese invece che dal 6\u00B0', style: TextStyle(fontSize: 11, color: AppColors.textLight)),
+              value: _over55,
+              onChanged: (v) {
+                _over55 = v;
+                _calcola(anima: false);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildDettaglioCard() {
     final sottoSoglia = _retribuzioneLorda <= _sogliaRetribuzione;
     return FadeTransition(
@@ -516,7 +579,7 @@ FORMATO NUMERI (IMPORTANTISSIMO):
               ],
             ),
             const SizedBox(height: 6),
-            const Text('Dal 6\u00B0 mese: -3% ogni mese', style: TextStyle(fontSize: 11, color: AppColors.textLight)),
+            Text('Dal ${naspiMeseCalo(_over55)}\u00B0 mese: -3% ogni mese', style: const TextStyle(fontSize: 11, color: AppColors.textLight)),
             const SizedBox(height: 14),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),

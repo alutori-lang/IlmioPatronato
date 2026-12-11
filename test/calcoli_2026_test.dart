@@ -88,4 +88,13 @@ void main() {
     expect(tipoDaContenuto([0, 0, 0, 24, ...'ftypheic'.codeUnits]), 'image/heic');
     expect(tipoDaContenuto('ciao a tutti quanti'.codeUnits), isNull);
   });
+
+  test('NASpI: a 55 anni la riduzione parte dall\'8° mese', () {
+    final giovane = naspiPiano(1000, 104);
+    final over = naspiPiano(1000, 104, over55: true);
+    expect(giovane[5].riduzione, closeTo(3, 0.001));
+    expect(over[6].riduzione, 0);
+    expect(over[7].riduzione, closeTo(3, 0.001));
+    expect(over.length, giovane.length);
+  });
 }
