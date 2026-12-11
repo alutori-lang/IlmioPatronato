@@ -14,6 +14,7 @@ import '../../config/constants.dart';
 import '../../core/services/gemini_service.dart';
 import '../../core/widgets/document_upload_widget.dart';
 import 'cv_europass_pdf.dart';
+import 'foto_ritaglio_screen.dart';
 
 // ---------------------------------------------------------------------------
 // GENERATORE CV — Semplice, 6 Step, 13 Stili (i primi 4 sono Europass)
@@ -36,6 +37,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
 
   // Step 1 - Foto
   File? _photo;
+  File? _photoOriginale;
 
   // Step 2 - Dati personali
   final _nomeCtrl = TextEditingController();
@@ -241,7 +243,23 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
   // ── Pick photo ──
   Future<void> _pickPhoto(ImageSource src) async {
     final file = await pickImage(src);
-    if (file != null) setState(() => _photo = file);
+    if (file == null || !mounted) return;
+    setState(() {
+      _photoOriginale = file;
+      _photo = file;
+    });
+    await _sistemaFoto();
+  }
+
+  // Sposta e ingrandisce la foto (si riparte sempre da quella intera)
+  Future<void> _sistemaFoto() async {
+    final originale = _photoOriginale;
+    if (originale == null) return;
+    final ritagliata = await Navigator.push<File>(
+      context,
+      MaterialPageRoute(builder: (_) => FotoRitaglioScreen(foto: originale)),
+    );
+    if (ritagliata != null && mounted) setState(() => _photo = ritagliata);
   }
 
   void _showPickerSheet(String title, void Function(ImageSource) onPick) {
@@ -382,7 +400,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
       const SizedBox(height: 16),
       const Text('Aggiungi una foto profilo', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textDark)),
       const SizedBox(height: 6),
-      const Text('Opzionale — puoi saltare questo step', style: TextStyle(fontSize: 13, color: AppColors.textLight)),
+      const Text('Opzionale — puoi fare il CV anche senza', style: TextStyle(fontSize: 13, color: AppColors.textLight)),
       const SizedBox(height: 30),
       GestureDetector(
         onTap: () => _showPickerSheet('Foto Profilo', _pickPhoto),
@@ -400,11 +418,35 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
       if (_photo != null) ...[
         const SizedBox(height: 12),
         TextButton.icon(
-          onPressed: () => setState(() => _photo = null),
+          onPressed: _sistemaFoto,
+          icon: const Icon(Icons.open_with, size: 18, color: AppColors.primary),
+          label: const Text('Sposta / ingrandisci', style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w700)),
+        ),
+        TextButton.icon(
+          onPressed: () => setState(() {
+            _photo = null;
+            _photoOriginale = null;
+          }),
           icon: const Icon(Icons.delete, size: 18, color: Colors.red),
           label: const Text('Rimuovi foto', style: TextStyle(color: Colors.red)),
         ),
       ],
+      const SizedBox(height: 16),
+      OutlinedButton.icon(
+        onPressed: () => setState(() {
+          _photo = null;
+          _photoOriginale = null;
+          _step++;
+        }),
+        icon: const Icon(Icons.no_photography, size: 20),
+        label: const Text('Continua senza foto'),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: AppColors.primary,
+          side: const BorderSide(color: AppColors.primary),
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      ),
     ]);
   }
 
