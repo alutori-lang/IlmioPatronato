@@ -13,9 +13,10 @@ import 'package:share_plus/share_plus.dart';
 import '../../config/constants.dart';
 import '../../core/services/gemini_service.dart';
 import '../../core/widgets/document_upload_widget.dart';
+import 'cv_europass_pdf.dart';
 
 // ---------------------------------------------------------------------------
-// GENERATORE CV — Semplice, 6 Step, 10 Stili
+// GENERATORE CV — Semplice, 6 Step, 13 Stili (i primi 4 sono Europass)
 // ---------------------------------------------------------------------------
 
 class CvEuropassScreen extends StatefulWidget {
@@ -141,7 +142,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
 
   Future<void> _buildAllPreviews() async {
     final sample = _sampleData();
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < nomiStiliEuropass.length + 9; i++) {
       try {
         final pdf = _buildPdf(sample, i);
         final bytes = await pdf.save();
@@ -710,11 +711,14 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
   // ══════════════════════════════════════════════════════════════
   Widget _stepStyleWithPreviews() {
     const names = [
-      'Classico', 'Moderno', 'Europass', 'Minimalista', 'Creativo',
+      ...nomiStiliEuropass,
+      'Classico', 'Moderno', 'Minimalista', 'Creativo',
       'Professionale', 'Elegante', 'Colorato', 'Tech', 'Semplice',
     ];
+    const bluEuropass = Color(0xFF0E4194);
     final accents = [
-      Colors.grey.shade800, Colors.blue.shade700, const Color(0xFF003399),
+      bluEuropass, bluEuropass, bluEuropass, bluEuropass,
+      Colors.grey.shade800, Colors.blue.shade700,
       Colors.grey.shade600, Colors.orange.shade700, const Color(0xFF1B5E20),
       Colors.brown.shade700, Colors.purple.shade700, Colors.teal.shade700, Colors.black87,
     ];
@@ -736,7 +740,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
           crossAxisSpacing: 14,
           childAspectRatio: 0.72, // A4 portrait-ish
         ),
-        itemCount: 10,
+        itemCount: names.length,
         itemBuilder: (_, i) {
           final selected = _selectedStyle == i;
           final accent = accents[i];
@@ -848,17 +852,30 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
       photoImage = pw.MemoryImage(await _photo!.readAsBytes());
     }
 
+    // Il PDF non sa scrivere certi caratteri (es. apostrofi curvi, lettere
+    // dell'est): vanno tradotti, altrimenti il CV non si genera.
+    String t(TextEditingController c) => soloLatin1(c.text.trim());
+
     final data = _CvData(
-      nome: nome,
-      dataNascita: _dataNascitaCtrl.text.trim(),
-      luogoNascita: _luogoNascitaCtrl.text.trim(),
-      nazionalita: _nazionalitaCtrl.text.trim(),
-      cf: _cfCtrl.text.trim(),
-      indirizzo: '${_indirizzoCtrl.text.trim()}, ${_capCtrl.text.trim()} ${_cittaCtrl.text.trim()}'.trim(),
-      telefono: _telCtrl.text.trim(),
-      email: _emailCtrl.text.trim(),
-      esperienze: _esperienze,
-      posizione: _lavoroCercatoCtrl.text.trim(),
+      nome: soloLatin1(nome),
+      dataNascita: t(_dataNascitaCtrl),
+      luogoNascita: t(_luogoNascitaCtrl),
+      nazionalita: t(_nazionalitaCtrl),
+      cf: t(_cfCtrl),
+      indirizzo: '${t(_indirizzoCtrl)}, ${t(_capCtrl)} ${t(_cittaCtrl)}'.trim(),
+      telefono: t(_telCtrl),
+      email: t(_emailCtrl),
+      esperienze: [
+        for (final e in _esperienze)
+          _Esperienza(
+            azienda: soloLatin1(e.azienda),
+            ruolo: soloLatin1(e.ruolo),
+            dalAl: soloLatin1(e.dalAl),
+            descrizione: soloLatin1(e.descrizione),
+            isAi: e.isAi,
+          ),
+      ],
+      posizione: t(_lavoroCercatoCtrl),
       haPatente: _haPatente,
       patenti: _patenti.toList()..sort(),
       linguaMadre: _linguaMadre,
@@ -907,20 +924,42 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
   }
 
   pw.Document _buildPdf(_CvData d, int style) {
-    switch (style) {
+    if (style < nomiStiliEuropass.length) {
+      return cvEuropass(_datiEuropass(d), style);
+    }
+    switch (style - nomiStiliEuropass.length) {
       case 0: return _pdfClassico(d);
       case 1: return _pdfModerno(d);
-      case 2: return _pdfEuropass(d);
-      case 3: return _pdfMinimalista(d);
-      case 4: return _pdfCreativo(d);
-      case 5: return _pdfProfessionale(d);
-      case 6: return _pdfElegante(d);
-      case 7: return _pdfColorato(d);
-      case 8: return _pdfTech(d);
-      case 9: return _pdfSemplice(d);
+      case 2: return _pdfMinimalista(d);
+      case 3: return _pdfCreativo(d);
+      case 4: return _pdfProfessionale(d);
+      case 5: return _pdfElegante(d);
+      case 6: return _pdfColorato(d);
+      case 7: return _pdfTech(d);
+      case 8: return _pdfSemplice(d);
       default: return _pdfClassico(d);
     }
   }
+
+  CvDati _datiEuropass(_CvData d) => CvDati(
+        nome: d.nome,
+        dataNascita: d.dataNascita,
+        luogoNascita: d.luogoNascita,
+        nazionalita: d.nazionalita,
+        cf: d.cf,
+        indirizzo: d.indirizzo,
+        telefono: d.telefono,
+        email: d.email,
+        posizione: d.posizione,
+        linguaMadre: d.linguaMadre,
+        italiano: d.italianoLevel,
+        esperienze: [
+          for (final e in d.esperienze)
+            CvEsperienza(e.ruolo, e.azienda, e.dalAl, e.descrizione),
+        ],
+        patenti: d.haPatente ? d.patenti : const [],
+        foto: d.photo,
+      );
 
   // Shared helpers
   List<String> _personalInfo(_CvData d) {
@@ -954,7 +993,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
         if (d.photo != null) pw.SizedBox(height: 12),
         pw.Center(child: pw.Text(d.nome, style: pw.TextStyle(fontSize: 26, fontWeight: pw.FontWeight.bold, color: accent, letterSpacing: 2))),
         pw.SizedBox(height: 4),
-        pw.Center(child: pw.Text('${d.telefono} • ${d.email}'.replaceAll(' • ', d.telefono.isEmpty || d.email.isEmpty ? '' : ' • '), style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700))),
+        pw.Center(child: pw.Text('${d.telefono} · ${d.email}'.replaceAll(' · ', d.telefono.isEmpty || d.email.isEmpty ? '' : ' · '), style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700))),
         if (d.indirizzo.trim().replaceAll(',', '').trim().isNotEmpty) pw.Center(child: pw.Text(d.indirizzo, style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700))),
         pw.SizedBox(height: 12),
         pw.Container(height: 2, color: accent),
@@ -984,7 +1023,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
       section('ESPERIENZE LAVORATIVE');
       for (final e in d.esperienze) {
         w.add(pw.Padding(padding: const pw.EdgeInsets.only(bottom: 8), child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-          pw.Text('${e.ruolo} — ${e.azienda}', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+          pw.Text('${e.ruolo} - ${e.azienda}', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
           if (e.dalAl.isNotEmpty) pw.Text(e.dalAl, style: pw.TextStyle(fontSize: 9, color: PdfColors.grey600, fontStyle: pw.FontStyle.italic)),
           if (e.descrizione.isNotEmpty) pw.Text(e.descrizione, style: const pw.TextStyle(fontSize: 10)),
         ])));
@@ -1062,73 +1101,8 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
       }
     }
     section('Lingue');
-    w.add(pw.Text('${d.linguaMadre} (madre) • Italiano ${d.italianoLevel}', style: const pw.TextStyle(fontSize: 10)));
-    if (d.haPatente && d.patenti.isNotEmpty) { section('Patente'); w.add(pw.Text(d.patenti.join(' • '), style: const pw.TextStyle(fontSize: 10))); }
-    return w;
-  }
-
-  // ════════════════════════════════════════════════════════════════
-  // 2. EUROPASS — Blue left vertical bar with "EUROPASS" wordmark
-  // ════════════════════════════════════════════════════════════════
-  pw.Document _pdfEuropass(_CvData d) {
-    final accent = PdfColor.fromHex('#003399');
-    final doc = pw.Document();
-    doc.addPage(pw.Page(
-      pageFormat: PdfPageFormat.a4,
-      margin: pw.EdgeInsets.zero,
-      build: (ctx) => pw.Stack(children: [
-        // Left blue bar
-        pw.Positioned(left: 0, top: 0, bottom: 0, child: pw.Container(width: 50, color: accent, child: pw.Padding(
-          padding: const pw.EdgeInsets.only(top: 30),
-          child: pw.Center(child: pw.Transform.rotate(angle: -1.5708, child: pw.Text('EUROPASS  CURRICULUM VITAE', style: pw.TextStyle(fontSize: 12, color: PdfColors.white, letterSpacing: 4, fontWeight: pw.FontWeight.bold)))),
-        ))),
-        // Content
-        pw.Positioned(left: 70, top: 36, right: 36, bottom: 36, child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-          pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-            if (d.photo != null) ...[
-              pw.Container(width: 70, height: 90, decoration: pw.BoxDecoration(border: pw.Border.all(color: accent, width: 1)), child: pw.Image(d.photo!, fit: pw.BoxFit.cover)),
-              pw.SizedBox(width: 16),
-            ],
-            pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-              pw.Text('CURRICULUM VITAE', style: pw.TextStyle(fontSize: 9, color: accent, letterSpacing: 2)),
-              pw.SizedBox(height: 2),
-              pw.Text(d.nome, style: pw.TextStyle(fontSize: 22, fontWeight: pw.FontWeight.bold, color: accent)),
-              pw.SizedBox(height: 6),
-              if (d.indirizzo.trim().replaceAll(',', '').trim().isNotEmpty) pw.Text('Indirizzo: ${d.indirizzo}', style: const pw.TextStyle(fontSize: 9)),
-              if (d.telefono.isNotEmpty) pw.Text('Telefono: ${d.telefono}', style: const pw.TextStyle(fontSize: 9)),
-              if (d.email.isNotEmpty) pw.Text('Email: ${d.email}', style: const pw.TextStyle(fontSize: 9)),
-            ])),
-          ]),
-          pw.SizedBox(height: 16),
-          pw.Container(height: 1, color: accent),
-          pw.SizedBox(height: 12),
-          ..._europassRows(d, accent),
-          pw.Spacer(),
-          _privacyFooter(),
-        ])),
-      ]),
-    ));
-    return doc;
-  }
-
-  List<pw.Widget> _europassRows(_CvData d, PdfColor accent) {
-    final w = <pw.Widget>[];
-    void row(String label, pw.Widget content) {
-      w.add(pw.Padding(padding: const pw.EdgeInsets.only(bottom: 10), child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-        pw.Container(width: 130, child: pw.Text(label, style: pw.TextStyle(fontSize: 9, color: accent, fontWeight: pw.FontWeight.bold))),
-        pw.Expanded(child: content),
-      ])));
-    }
-    row('INFORMAZIONI PERSONALI', pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: _personalInfo(d).map((l) => pw.Text(l, style: const pw.TextStyle(fontSize: 10))).toList()));
-    if (d.posizione.isNotEmpty) row('POSIZIONE DESIDERATA', pw.Text(d.posizione, style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)));
-    if (d.esperienze.isNotEmpty) row('ESPERIENZA LAVORATIVA', pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: d.esperienze.map((e) => pw.Padding(padding: const pw.EdgeInsets.only(bottom: 6), child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-      pw.Text('${e.dalAl}  ${e.ruolo}', style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
-      pw.Text(e.azienda, style: const pw.TextStyle(fontSize: 9)),
-      if (e.descrizione.isNotEmpty) pw.Text(e.descrizione, style: const pw.TextStyle(fontSize: 9)),
-    ]))).toList()));
-    row('LINGUA MADRE', pw.Text(d.linguaMadre, style: const pw.TextStyle(fontSize: 10)));
-    row('ALTRA LINGUA', pw.Text('Italiano — Livello ${d.italianoLevel}', style: const pw.TextStyle(fontSize: 10)));
-    if (d.haPatente && d.patenti.isNotEmpty) row('PATENTE DI GUIDA', pw.Text(d.patenti.join(', '), style: const pw.TextStyle(fontSize: 10)));
+    w.add(pw.Text('${d.linguaMadre} (madre) · Italiano ${d.italianoLevel}', style: const pw.TextStyle(fontSize: 10)));
+    if (d.haPatente && d.patenti.isNotEmpty) { section('Patente'); w.add(pw.Text(d.patenti.join(' · '), style: const pw.TextStyle(fontSize: 10))); }
     return w;
   }
 
@@ -1207,8 +1181,8 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
               pw.SizedBox(height: 6),
               if (d.posizione.isNotEmpty) pw.Container(padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 4), color: PdfColors.white, child: pw.Text(d.posizione, style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: accent))),
               pw.SizedBox(height: 10),
-              if (d.telefono.isNotEmpty) pw.Text('☎  ${d.telefono}', style: const pw.TextStyle(fontSize: 9, color: PdfColors.white)),
-              if (d.email.isNotEmpty) pw.Text('✉  ${d.email}', style: const pw.TextStyle(fontSize: 9, color: PdfColors.white)),
+              if (d.telefono.isNotEmpty) pw.Text('Tel  ${d.telefono}', style: const pw.TextStyle(fontSize: 9, color: PdfColors.white)),
+              if (d.email.isNotEmpty) pw.Text('Email  ${d.email}', style: const pw.TextStyle(fontSize: 9, color: PdfColors.white)),
             ])),
           ])),
         ]),
@@ -1226,7 +1200,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
     void section(String title) {
       w.add(pw.SizedBox(height: 10));
       w.add(pw.Container(padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 5), color: accentSoft,
-        child: pw.Text('▶  $title', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: accent, letterSpacing: 1))));
+        child: pw.Text('»  $title', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: accent, letterSpacing: 1))));
       w.add(pw.SizedBox(height: 8));
     }
     section('CHI SONO');
@@ -1246,7 +1220,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
     }
     section('LINGUE & PATENTE');
     w.add(pw.Wrap(spacing: 8, runSpacing: 6, children: [
-      pw.Container(padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 4), decoration: pw.BoxDecoration(border: pw.Border.all(color: accent, width: 1.2), borderRadius: pw.BorderRadius.circular(20)), child: pw.Text('${d.linguaMadre} ★', style: pw.TextStyle(fontSize: 10, color: accent, fontWeight: pw.FontWeight.bold))),
+      pw.Container(padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 4), decoration: pw.BoxDecoration(border: pw.Border.all(color: accent, width: 1.2), borderRadius: pw.BorderRadius.circular(20)), child: pw.Text('${d.linguaMadre} *', style: pw.TextStyle(fontSize: 10, color: accent, fontWeight: pw.FontWeight.bold))),
       pw.Container(padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 4), decoration: pw.BoxDecoration(border: pw.Border.all(color: accent, width: 1.2), borderRadius: pw.BorderRadius.circular(20)), child: pw.Text('Italiano ${d.italianoLevel}', style: pw.TextStyle(fontSize: 10, color: accent))),
       if (d.haPatente) ...d.patenti.map((p) => pw.Container(padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 4), color: accent, child: pw.Text('Patente $p', style: const pw.TextStyle(fontSize: 10, color: PdfColors.white)))),
     ]));
@@ -1278,7 +1252,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
             pw.Text('LINGUE', style: pw.TextStyle(fontSize: 10, color: PdfColors.white, fontWeight: pw.FontWeight.bold, letterSpacing: 2)),
             pw.Container(width: 30, height: 2, color: PdfColors.white, margin: const pw.EdgeInsets.symmetric(vertical: 6)),
             pw.Text('${d.linguaMadre} (madre)', style: const pw.TextStyle(fontSize: 9, color: PdfColors.white)),
-            pw.Text('Italiano — ${d.italianoLevel}', style: const pw.TextStyle(fontSize: 9, color: PdfColors.white)),
+            pw.Text('Italiano - ${d.italianoLevel}', style: const pw.TextStyle(fontSize: 9, color: PdfColors.white)),
             if (d.haPatente && d.patenti.isNotEmpty) ...[
               pw.SizedBox(height: 20),
               pw.Text('PATENTE', style: pw.TextStyle(fontSize: 10, color: PdfColors.white, fontWeight: pw.FontWeight.bold, letterSpacing: 2)),
@@ -1361,7 +1335,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
       for (final e in d.esperienze) {
         w.add(pw.Padding(padding: const pw.EdgeInsets.only(bottom: 10), child: pw.Column(children: [
           pw.Text(e.ruolo, style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: accent, fontStyle: pw.FontStyle.italic)),
-          pw.Text('${e.azienda}${e.dalAl.isEmpty ? '' : ' — ${e.dalAl}'}', style: pw.TextStyle(fontSize: 10, color: PdfColors.grey600)),
+          pw.Text('${e.azienda}${e.dalAl.isEmpty ? '' : ' - ${e.dalAl}'}', style: pw.TextStyle(fontSize: 10, color: PdfColors.grey600)),
           if (e.descrizione.isNotEmpty) pw.Padding(padding: const pw.EdgeInsets.only(top: 3), child: pw.Text(e.descrizione, textAlign: pw.TextAlign.center, style: const pw.TextStyle(fontSize: 10))),
         ])));
       }
@@ -1396,7 +1370,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
               pw.Text(d.nome, style: pw.TextStyle(fontSize: 24, fontWeight: pw.FontWeight.bold, color: PdfColors.white)),
               if (d.posizione.isNotEmpty) pw.Text(d.posizione, style: const pw.TextStyle(fontSize: 12, color: PdfColors.white)),
               pw.SizedBox(height: 6),
-              pw.Text([if (d.telefono.isNotEmpty) d.telefono, if (d.email.isNotEmpty) d.email].join(' • '), style: const pw.TextStyle(fontSize: 9, color: PdfColors.white)),
+              pw.Text([if (d.telefono.isNotEmpty) d.telefono, if (d.email.isNotEmpty) d.email].join(' · '), style: const pw.TextStyle(fontSize: 9, color: PdfColors.white)),
             ])),
           ])),
         pw.SizedBox(height: 14),
@@ -1410,10 +1384,10 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
           ]))).toList()),
         ],
         pw.SizedBox(height: 8),
-        _coloredSection('LINGUE', c3, [pw.Text('${d.linguaMadre} (madre)  •  Italiano ${d.italianoLevel}', style: const pw.TextStyle(fontSize: 10, color: PdfColors.white))]),
+        _coloredSection('LINGUE', c3, [pw.Text('${d.linguaMadre} (madre)  ·  Italiano ${d.italianoLevel}', style: const pw.TextStyle(fontSize: 10, color: PdfColors.white))]),
         if (d.haPatente && d.patenti.isNotEmpty) ...[
           pw.SizedBox(height: 8),
-          _coloredSection('PATENTE', c4, [pw.Text(d.patenti.join('  •  '), style: pw.TextStyle(fontSize: 11, color: PdfColors.white, fontWeight: pw.FontWeight.bold))]),
+          _coloredSection('PATENTE', c4, [pw.Text(d.patenti.join('  ·  '), style: pw.TextStyle(fontSize: 11, color: PdfColors.white, fontWeight: pw.FontWeight.bold))]),
         ],
         _privacyFooter(),
       ],
@@ -1471,7 +1445,7 @@ class _CvEuropassScreenState extends State<CvEuropassScreen> {
     void section(String title) {
       w.add(pw.SizedBox(height: 12));
       w.add(pw.Text('# $title', style: pw.TextStyle(font: monoBold, fontSize: 12, color: accent)));
-      w.add(pw.Container(margin: const pw.EdgeInsets.only(top: 4, bottom: 8), child: pw.Text('─' * 50, style: pw.TextStyle(font: mono, fontSize: 8, color: accent))));
+      w.add(pw.Container(margin: const pw.EdgeInsets.only(top: 4, bottom: 8), child: pw.Text('-' * 50, style: pw.TextStyle(font: mono, fontSize: 8, color: accent))));
     }
     section('PROFILE');
     for (final l in _personalInfo(d)) w.add(pw.Text('  $l', style: pw.TextStyle(font: mono, fontSize: 9, color: PdfColors.grey800)));
